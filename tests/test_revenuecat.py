@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 import api.index
+from api import quota
 from api.recommendations import MeetSpotRequest
 from app.payment import revenuecat
 
@@ -141,8 +142,8 @@ class _FakeSession:
 
 
 def _setup_quota_exhausted(monkeypatch, pro):
-    monkeypatch.setattr(api.index, "FREE_DAILY_LIMIT", 1)
-    monkeypatch.setattr(api.index, "_get_client_ip", lambda raw_request: "1.2.3.4")
+    monkeypatch.setattr(quota, "FREE_DAILY_LIMIT", 1)
+    monkeypatch.setattr(quota, "client_ip", lambda raw_request: "1.2.3.4")
     consumed = []
 
     async def used_today(db, ip_address):

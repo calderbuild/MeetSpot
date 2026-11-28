@@ -28,6 +28,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 # WhiteNoise将通过StaticFiles中间件集成，不需要ASGI↔WSGI转换
+from api import quota
 from api.recommendations import LocationRequest, MeetSpotRequest, assess_request_complexity
 from api.routers import auth, chat, payment, seo_pages
 from app.map_config import amap_browser_config
@@ -211,10 +212,6 @@ AMAP_API_KEY = os.getenv("AMAP_API_KEY", "")
 # Google Maps 国际场景（/en/ 路径下使用）
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 
-# 免费次数限制
-FREE_DAILY_LIMIT = int(os.getenv("FREE_DAILY_LIMIT", "1"))
-
-
 # Qloo hackathon 评审期（到 2026-11-16）：评委必须能免费、不限次试用口味功能，
 # 所以带口味的请求不计免费次数；过了日期自动恢复，不用记得回来删
 QLOO_JUDGING_ENDS = date(2026, 11, 17)
@@ -230,14 +227,6 @@ def _parse_cors_origins(raw_value: str) -> List[str]:
     return origins or ["*"]
 
 
-def _get_client_ip(request: Request) -> str:
-    """获取客户端 IP，优先读取代理头。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
-
-
 def _quota_exceeded_response(
     used_today: int, start_time: float, lang: str = "zh"
 ) -> dict:
@@ -246,7 +235,7 @@ def _quota_exceeded_response(
         "need_payment": True,
         "message": _t("api.error.quota_exceeded", lang),
         "free_used": used_today,
-        "free_limit": FREE_DAILY_LIMIT,
+        "free_limit": quota.FREE_DAILY_LIMIT,
         "processing_time": time.time() - start_time,
     }
 
@@ -536,7 +525,7 @@ async def find_meetspot(request: MeetSpotRequest, raw_request: Request = None):
     - 复杂请求: Agent模式 (深度分析，3-8秒)
     """
     start_time = time.time()
-    client_ip = _get_client_ip(raw_request) if raw_request else None
+    client_ip = quota.client_ip(raw_request) if raw_request else None
     lang = (
         request.language
         if request.language in ("zh", "en")
@@ -547,7 +536,7 @@ async def find_meetspot(request: MeetSpotRequest, raw_request: Request = None):
     rc_user = raw_request.headers.get("x-rc-app-user-id") if raw_request else None
     is_pro = bool(rc_user) and await revenuecat.has_pro(rc_user)
     quota_applies = (
-        client_ip and FREE_DAILY_LIMIT > 0 and not is_pro and not _judging_exempt(request)
+        client_ip and quota.FREE_DAILY_LIMIT > 0 and not is_pro and not _judging_exempt(request)
     )
 
     # 免费次数限制检查
@@ -558,7 +547,7 @@ async def find_meetspot(request: MeetSpotRequest, raw_request: Request = None):
 
             async with AsyncSessionLocal() as db:
                 used_today = await payment_crud.get_free_usage_today(db, client_ip)
-                if used_today >= FREE_DAILY_LIMIT:
+                if used_today >= quota.FREE_DAILY_LIMIT:
                     return _quota_exceeded_response(used_today, start_time, lang)
         except Exception as e:
             # 免费次数检查失败不阻塞主流程
@@ -582,7 +571,7 @@ async def find_meetspot(request: MeetSpotRequest, raw_request: Request = None):
                 consumed, used_today = await payment_crud.try_consume_free_use(
                     db=db,
                     ip_address=client_ip,
-                    daily_limit=FREE_DAILY_LIMIT,
+                    daily_limit=quota.FREE_DAILY_LIMIT,
                 )
                 if not consumed:
                     logger.info("free_quota_race_lost")

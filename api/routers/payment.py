@@ -10,6 +10,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api import quota
 from app.db import payment_crud
 from app.db.database import get_db
 from app.models.payment import (
@@ -26,7 +27,6 @@ router = APIRouter(prefix="/api/payment", tags=["payment"])
 PAY302_APP_ID = os.getenv("PAY302_APP_ID", "ccff86524c")
 PAY302_SECRET = os.getenv("PAY302_SECRET", "")
 PAY302_API_URL = os.getenv("PAY302_API_URL", "https://api.302.ai/v1/checkout")
-FREE_DAILY_LIMIT = int(os.getenv("FREE_DAILY_LIMIT", "1"))
 CREDIT_PRICE_CENTS = int(os.getenv("CREDIT_PRICE_CENTS", "100"))
 CREDITS_PER_PURCHASE = int(os.getenv("CREDITS_PER_PURCHASE", "10"))
 
@@ -37,14 +37,6 @@ _PAY_STATUS_MAP = {
     -1: "failed",    # 失败
     -2: "timeout",   # 超时
 }
-
-
-def _get_client_ip(request: Request) -> str:
-    """获取客户端 IP，优先读取代理头。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
 
 
 def _get_validator() -> SignatureValidator:
@@ -72,7 +64,7 @@ async def create_order(
     4. 前端跳转 checkout_url 完成支付
     """
     validator = _get_validator()
-    client_ip = _get_client_ip(request)
+    client_ip = quota.client_ip(request)
 
     credits_to_buy = payload.credits or CREDITS_PER_PURCHASE
     # amount 单位为美分
@@ -242,7 +234,7 @@ async def get_order_status(
 @router.get("/balance", response_model=BalanceResponse)
 async def get_balance(request: Request, db: AsyncSession = Depends(get_db)):
     """查询当前用户 credits 余额（按 IP 识别）。"""
-    client_ip = _get_client_ip(request)
+    client_ip = quota.client_ip(request)
     bal = await payment_crud.get_or_create_balance(db, client_ip)
     return BalanceResponse(
         user_identifier=client_ip,
@@ -255,11 +247,11 @@ async def get_balance(request: Request, db: AsyncSession = Depends(get_db)):
 @router.get("/free-remaining", response_model=FreeRemainingResponse)
 async def get_free_remaining(request: Request, db: AsyncSession = Depends(get_db)):
     """查询今日剩余免费次数。"""
-    client_ip = _get_client_ip(request)
+    client_ip = quota.client_ip(request)
     used = await payment_crud.get_free_usage_today(db, client_ip)
-    remaining = max(0, FREE_DAILY_LIMIT - used)
+    remaining = max(0, quota.FREE_DAILY_LIMIT - used)
     return FreeRemainingResponse(
         remaining=remaining,
-        daily_limit=FREE_DAILY_LIMIT,
+        daily_limit=quota.FREE_DAILY_LIMIT,
         used_today=used,
     )
