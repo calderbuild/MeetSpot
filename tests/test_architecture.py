@@ -1,27 +1,20 @@
 """Dependency contracts shared by the HTTP and recommendation entry points."""
 
-import ast
-from pathlib import Path
+from graphlib import TopologicalSorter
+
+from tools.architecture_graph import ROOT, module_graph
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_application_has_no_http_package_dependency():
-    sources = list((ROOT / "app").rglob("*.py"))
-    assert (ROOT / "app/tool/meetspot_recommender.py") in sources
-    violations = []
-    for path in sources:
-        for node in ast.walk(ast.parse(path.read_bytes())):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                names = [node.module or ""]
-            else:
-                continue
-            if any(name.split(".")[0] == "api" for name in names):
-                violations.append(f"{path.relative_to(ROOT)}:{node.lineno}")
-    assert not violations, violations
+def test_core_dependencies_are_acyclic_and_point_inward():
+    graph = module_graph()
+    assert {"app.tool.meetspot_recommender", "app.result_page", "api.index"} <= graph.keys()
+    reverse = [
+        (source, target)
+        for source, targets in graph.items() if source.startswith("app.")
+        for target in targets if target.split(".")[0] == "api"
+    ]
+    assert not reverse, reverse
+    tuple(TopologicalSorter(graph).static_order())
 
 
 def test_models_register_without_opening_the_database():
