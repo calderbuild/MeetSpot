@@ -10,7 +10,7 @@ def test_core_dependencies_are_acyclic_and_point_inward():
     assert {"app.tool.meetspot_recommender", "app.result_page", "api.index"} <= graph.keys()
     reverse = [
         (source, target)
-        for source, targets in graph.items() if source.startswith("app.")
+        for source, targets in graph.items() if source.split(".")[0] == "app"
         for target in targets if target.split(".")[0] == "api"
     ]
     assert not reverse, reverse
@@ -65,3 +65,18 @@ assert CafeRecommender is implementation
         cwd=ROOT,
         check=True,
     )
+
+
+def test_graph_resolves_namespace_packages_relative_imports_and_package_initializers(tmp_path):
+    app = tmp_path / "app"
+    api = tmp_path / "api"
+    app.mkdir()
+    api.mkdir()
+    (app / "__init__.py").write_text("import api")
+    (api / "handler.py").write_text("from . import shared")
+    (api / "shared.py").write_text("from app import helper")
+    (app / "helper.py").touch()
+    graph = module_graph(tmp_path)
+    assert graph["app"] == {"api"}
+    assert graph["api.handler"] == {"api.shared"}
+    assert graph["api.shared"] == {"app.helper"}
