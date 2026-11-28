@@ -1,5 +1,6 @@
 import asyncio
 
+from app import result_page
 from app.tool.meetspot_recommender import CafeRecommender
 
 
@@ -73,7 +74,7 @@ def _make_recommender(monkeypatch, geocode_map):
     monkeypatch.setattr(
         recommender, "_smart_city_inference", _fake_smart_city_inference
     )
-    monkeypatch.setattr(recommender, "_generate_html_page", _fake_generate_html_page)
+    monkeypatch.setattr(result_page.ResultPage, "write", _fake_generate_html_page)
     monkeypatch.setattr(
         "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )
@@ -172,9 +173,7 @@ def test_select_best_poi_prefers_full_keyword_match():
 
 
 def test_format_result_text_includes_skipped_note():
-    recommender = CafeRecommender(api_key="test-key")
-
-    text = recommender._format_result_text(
+    text = result_page.format_result_text(
         locations=_sample_locations(),
         places=_sample_places(),
         html_path="workspace/js_src/place_recommendation_test.html",
@@ -187,9 +186,7 @@ def test_format_result_text_includes_skipped_note():
 
 
 def test_format_result_text_english_includes_skipped_note():
-    recommender = CafeRecommender(api_key="test-key")
-
-    text = recommender._format_result_text(
+    text = result_page.format_result_text(
         locations=_sample_locations(),
         places=_sample_places(),
         html_path="workspace/js_src/place_recommendation_test.html",
@@ -202,14 +199,17 @@ def test_format_result_text_english_includes_skipped_note():
 
 
 def test_generate_html_content_includes_skipped_notice(monkeypatch):
-    recommender = _make_recommender(monkeypatch, {"地点甲": None})
+    async def tips(*args, **kwargs):
+        return ""
+
+    monkeypatch.setattr("app.recommendation_ai.generate_transport_tips", tips)
     notice = (
         '<div class="fallback-notice"><i class="bx bx-info-circle"></i>'
         '<span class="fallback-notice-text">注意：1 个地址解析失败，已跳过：地点乙</span></div>'
     )
 
     html = asyncio.run(
-        recommender._generate_html_content(
+        result_page.ResultPage(
             locations=_sample_locations(),
             places=_sample_places(),
             center_point=(116.3180, 39.9975),
@@ -217,7 +217,7 @@ def test_generate_html_content_includes_skipped_notice(monkeypatch):
             keywords="咖啡馆",
             skipped_notice=notice,
             language="zh",
-        )
+        ).render()
     )
 
     assert "注意：1 个地址解析失败，已跳过：地点乙" in html

@@ -1,6 +1,7 @@
 import asyncio
 
 import app.tool.google_directions_client as google_directions_client
+from app import result_page
 from app.tool.meetspot_recommender import CafeRecommender
 
 
@@ -73,7 +74,7 @@ def _make_amap_recommender_with_stubs(monkeypatch):
     monkeypatch.setattr(
         recommender, "_smart_city_inference", _fake_smart_city_inference
     )
-    monkeypatch.setattr(recommender, "_generate_html_page", _fake_generate_html_page)
+    monkeypatch.setattr(result_page.ResultPage, "write", _fake_generate_html_page)
     monkeypatch.setattr(
         "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )
@@ -366,13 +367,11 @@ def test_calculate_smart_center_uses_commute_check_winner(monkeypatch):
 
 
 def test_render_commute_check_html_empty_without_data():
-    recommender = CafeRecommender(api_key="test-key")
-    assert recommender._render_commute_check_html(None, "en") == ""
-    assert recommender._render_commute_check_html({"attempts": []}, "en") == ""
+    assert result_page.render_commute_check(None, "en") == ""
+    assert result_page.render_commute_check({"attempts": []}, "en") == ""
 
 
 def test_render_commute_check_html_shows_rejection_reason():
-    recommender = CafeRecommender(api_key="test-key")
     commute_check = {
         "transport_mode": "TRANSIT",
         "attempts": [
@@ -394,7 +393,7 @@ def test_render_commute_check_html_shows_rejection_reason():
         ],
     }
 
-    html = recommender._render_commute_check_html(commute_check, "en")
+    html = result_page.render_commute_check(commute_check, "en")
 
     assert "Bob" in html
     assert "42min" in html

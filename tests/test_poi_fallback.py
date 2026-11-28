@@ -1,6 +1,7 @@
 import asyncio
 import math
 
+from app import result_page
 from app.ranking import rank_places
 from app.geography import geographic_center
 from app.tool.meetspot_recommender import CafeRecommender
@@ -62,7 +63,7 @@ def _make_recommender(monkeypatch, search_results):
     monkeypatch.setattr(
         recommender, "_smart_city_inference", _fake_smart_city_inference
     )
-    monkeypatch.setattr(recommender, "_generate_html_page", _fake_generate_html_page)
+    monkeypatch.setattr(result_page.ResultPage, "write", _fake_generate_html_page)
     monkeypatch.setattr(
         "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )

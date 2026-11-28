@@ -1,8 +1,9 @@
 import asyncio
 
 from api.index import MeetSpotRequest
+from app import result_page
 from app.i18n import get_translations
-from app.tool.meetspot_recommender import CafeRecommender
+from types import SimpleNamespace
 
 
 def _sample_locations():
@@ -51,21 +52,18 @@ def _sample_places():
     ]
 
 
-def _make_recommender(monkeypatch):
-    recommender = CafeRecommender(api_key="test-key")
-
+def _stub_transport_tips(monkeypatch):
     async def _fake_transport_tips(*args, **kwargs):
         return "<li><i class='bx bx-train'></i>Take Metro Line 4 and arrive 10 minutes early</li>"
 
     monkeypatch.setattr("app.recommendation_ai.generate_transport_tips", _fake_transport_tips)
-    return recommender
 
 
 def test_generate_html_content_english(monkeypatch):
-    recommender = _make_recommender(monkeypatch)
+    _stub_transport_tips(monkeypatch)
 
     html = asyncio.run(
-        recommender._generate_html_content(
+        result_page.ResultPage(
             locations=_sample_locations(),
             places=_sample_places(),
             center_point=(116.3180, 39.9975),
@@ -73,7 +71,7 @@ def test_generate_html_content_english(monkeypatch):
             keywords="咖啡馆",
             participant_locations=["Peking University", "Tsinghua University"],
             language="en",
-        )
+        ).render()
     )
 
     assert '<html lang="en">' in html
@@ -92,10 +90,10 @@ def test_generate_html_content_english(monkeypatch):
 
 
 def test_generate_html_content_chinese(monkeypatch):
-    recommender = _make_recommender(monkeypatch)
+    _stub_transport_tips(monkeypatch)
 
     html = asyncio.run(
-        recommender._generate_html_content(
+        result_page.ResultPage(
             locations=_sample_locations(),
             places=_sample_places(),
             center_point=(116.3180, 39.9975),
@@ -103,7 +101,7 @@ def test_generate_html_content_chinese(monkeypatch):
             keywords="咖啡馆",
             participant_locations=["北京大学", "清华大学"],
             language="zh",
-        )
+        ).render()
     )
 
     assert '<html lang="zh-CN">' in html
@@ -112,10 +110,8 @@ def test_generate_html_content_chinese(monkeypatch):
     assert "AI 搜索过程" in html
 
 
-def test_format_result_text_english(monkeypatch):
-    recommender = _make_recommender(monkeypatch)
-
-    result_text = recommender._format_result_text(
+def test_format_result_text_english():
+    result_text = result_page.format_result_text(
         locations=_sample_locations(),
         places=_sample_places(),
         html_path="workspace/js_src/place_recommendation_test.html",
@@ -154,10 +150,11 @@ def test_meetspot_request_accepts_language():
 
 
 def test_amap_result_embeds_only_the_browser_key(monkeypatch):
-    recommender = _make_recommender(monkeypatch)
+    _stub_transport_tips(monkeypatch)
+    monkeypatch.setattr(result_page, "config", SimpleNamespace(amap=SimpleNamespace(api_key="server-fixture")))
     monkeypatch.setenv("AMAP_JS_API_KEY", "browser-fixture")
-    page = asyncio.run(recommender._generate_html_content(
+    page = asyncio.run(result_page.ResultPage(
         _sample_locations(), [], (116.3180, 39.9975), "", "咖啡馆",
-    ))
+    ).render())
     assert 'key: "browser-fixture"' in page
-    assert recommender.api_key not in page
+    assert "server-fixture" not in page
