@@ -7,12 +7,12 @@ import os
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 import aiofiles
 
 from app import recommendation_ai
+from app.cities import city_for_locations
 from app.config import config
 from app.geography import distance_meters
 from app.logger import logger
@@ -171,7 +171,7 @@ class ResultPage:
         display_keyword = translate_keyword_label(primary_keyword, language)
         lang_attr = "en" if language == "en" else "zh-CN"
 
-        city_name = _extract_city_from_locations(self.locations)
+        city_name = city_for_locations(self.locations)
         meta_tags = {
             "title": (
                 f"{cfg['topic']} - Best {cfg['noun_singular']} recommendations"
@@ -1638,40 +1638,6 @@ class ResultPage:
 </html>"""
         return html_content
 
-
-@lru_cache(maxsize=1)
-def _load_city_dataset() -> List[Dict]:
-    """从数据文件读取城市信息（带缓存）."""
-    try:
-        with open("data/cities.json", "r", encoding="utf-8") as fh:
-            payload = json.load(fh)
-            return payload.get("cities", [])
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
-
-def _extract_city_from_locations(locations: List[Dict]) -> str:
-    """尝试从参与者地址中推断城市."""
-    city_dataset = _load_city_dataset()
-    for loc in locations:
-        address = " ".join(
-            filter(
-                None,
-                [
-                    loc.get("formatted_address", ""),
-                    loc.get("name", ""),
-                    loc.get("city", ""),
-                ],
-            )
-        )
-
-        for city in city_dataset:
-            name = city.get("name", "")
-            name_en = city.get("name_en", "")
-            if name and name in address:
-                return name
-            if name_en and name_en.lower() in address.lower():
-                return name
-    return locations[0].get("city", "未知城市") if locations else "未知城市"
 
 def _format_schema_payload(place: Dict, city_name: str) -> Dict:
     """构建LocalBusiness schema所需数据."""

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import os
-from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -14,6 +12,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from app.seo_content import BASE_URL, seo_content_generator as seo_generator
+from app.cities import load_cities
 from app.i18n import get_translations
 
 router = APIRouter()
@@ -32,22 +31,6 @@ def _common_context(request: Request, lang: str = "zh") -> dict:
         "t": t,
         "lang": lang,
     }
-
-
-@lru_cache(maxsize=128)
-def load_cities() -> List[Dict]:
-    """加载城市数据, 如不存在则创建默认值."""
-    cities_file = "data/cities.json"
-    if not os.path.exists(cities_file):
-        os.makedirs("data", exist_ok=True)
-        default_payload = {"cities": []}
-        with open(cities_file, "w", encoding="utf-8") as fh:
-            json.dump(default_payload, fh, ensure_ascii=False, indent=2)
-        return []
-
-    with open(cities_file, "r", encoding="utf-8") as fh:
-        payload = json.load(fh)
-    return payload.get("cities", [])
 
 
 def _get_city_by_slug(city_slug: str) -> Optional[Dict]:
