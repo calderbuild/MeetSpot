@@ -14,14 +14,14 @@ def test_english_agent_uses_google_tools(monkeypatch):
     agent = create_meetspot_agent("en")
     assert agent.map_provider == "google"
     geocode = agent.available_tools.tool_map["geocode"]
-    assert geocode._get_recommender().map_provider == "google"
+    assert geocode.recommender.map_provider == "google"
     assert "group_taste_rank" in agent.available_tools.tool_map
 
 
 def test_chinese_agent_stays_on_amap(monkeypatch):
     monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "g-key")
     agent = create_meetspot_agent("zh")
-    assert agent.available_tools.tool_map["geocode"]._get_recommender().map_provider == "amap"
+    assert agent.available_tools.tool_map["geocode"].recommender.map_provider == "amap"
     assert "group_taste_rank" not in agent.available_tools.tool_map
     assert "group_taste_rank" not in agent.system_prompt
 

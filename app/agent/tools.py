@@ -1,29 +1,38 @@
 """MeetSpot Agent 工具集 - 封装推荐系统的核心功能"""
 
 import json
-from typing import Dict, List
+import os
+from functools import cached_property
+from typing import TYPE_CHECKING, Dict, List
 
 from app.tool.base import BaseTool, ToolResult
 from app.logger import logger
 
 
-def _new_recommender(map_provider: str):
-    """agent 工具共用的推荐器；map_provider="google" 时 geocode / POI 搜索走 Google Maps。"""
-    import os
-
-    from app.config import config
+if TYPE_CHECKING:
     from app.tool.meetspot_recommender import CafeRecommender
 
-    recommender = CafeRecommender()
-    recommender.map_provider = map_provider
-    google_cfg = getattr(config, "google_maps", None)
-    recommender.google_api_key = (
-        getattr(google_cfg, "api_key", "") or os.getenv("GOOGLE_MAPS_API_KEY", "")
-    )
-    return recommender
+
+class _RecommendationTool(BaseTool):
+    """Each tool owns its provider and its request-local lookup caches."""
+
+    map_provider: str = "amap"
+
+    @cached_property
+    def recommender(self) -> "CafeRecommender":
+        from app.config import config
+        from app.tool.meetspot_recommender import CafeRecommender
+
+        amap = getattr(config, "amap", None)
+        google = getattr(config, "google_maps", None)
+        return CafeRecommender(
+            map_provider=self.map_provider,
+            api_key=getattr(amap, "api_key", "") if amap else "",
+            google_api_key=getattr(google, "api_key", "") or os.getenv("GOOGLE_MAPS_API_KEY", ""),
+        )
 
 
-class GeocodeTool(BaseTool):
+class GeocodeTool(_RecommendationTool):
     """地理编码工具 - 将地址转换为经纬度坐标"""
 
     name: str = "geocode"
@@ -46,26 +55,10 @@ class GeocodeTool(BaseTool):
         "required": ["address"]
     }
 
-    map_provider: str = "amap"  # "google" 时 geocode / POI 搜索走 Google Maps（英文 / 海外场景）
-
-    class Config:
-        arbitrary_types_allowed = True
-
-    def _get_recommender(self):
-        """延迟加载推荐器，并确保 API key 已设置"""
-        if not hasattr(self, '_cached_recommender'):
-            from app.config import config
-            recommender = _new_recommender(self.map_provider)
-            # 确保 API key 已设置
-            if hasattr(config, 'amap') and config.amap and hasattr(config.amap, 'api_key'):
-                recommender.api_key = config.amap.api_key
-            object.__setattr__(self, '_cached_recommender', recommender)
-        return self._cached_recommender
-
     async def execute(self, address: str) -> ToolResult:
         """执行地理编码"""
         try:
-            recommender = self._get_recommender()
+            recommender = self.recommender
             result = await recommender._geocode(address)
 
             if result:
@@ -89,7 +82,7 @@ class GeocodeTool(BaseTool):
             return BaseTool.fail_response(f"地理编码错误: {str(e)}")
 
 
-class CalculateCenterTool(BaseTool):
+class CalculateCenterTool(_RecommendationTool):
     """智能中心点工具 - 计算多个位置的最佳会面点
 
     使用智能算法，综合考虑：
@@ -137,21 +130,6 @@ class CalculateCenterTool(BaseTool):
         "required": ["coordinates"]
     }
 
-    map_provider: str = "amap"  # "google" 时 geocode / POI 搜索走 Google Maps（英文 / 海外场景）
-
-    class Config:
-        arbitrary_types_allowed = True
-
-    def _get_recommender(self):
-        """延迟加载推荐器，并确保 API key 已设置"""
-        if not hasattr(self, '_cached_recommender'):
-            from app.config import config
-            recommender = _new_recommender(self.map_provider)
-            if hasattr(config, 'amap') and config.amap and hasattr(config.amap, 'api_key'):
-                recommender.api_key = config.amap.api_key
-            object.__setattr__(self, '_cached_recommender', recommender)
-        return self._cached_recommender
-
     async def execute(
         self,
         coordinates: List[Dict],
@@ -163,7 +141,7 @@ class CalculateCenterTool(BaseTool):
             if not coordinates or len(coordinates) < 2:
                 return BaseTool.fail_response("至少需要2个坐标点来计算中心")
 
-            recommender = self._get_recommender()
+            recommender = self.recommender
 
             # 转换为 (lng, lat) 元组列表
             coord_tuples = [(c["lng"], c["lat"]) for c in coordinates]
@@ -218,7 +196,7 @@ class CalculateCenterTool(BaseTool):
             return BaseTool.fail_response(f"计算中心点错误: {str(e)}")
 
 
-class SearchPOITool(BaseTool):
+class SearchPOITool(_RecommendationTool):
     """搜索POI工具 - 在指定位置周围搜索场所"""
 
     name: str = "search_poi"
@@ -249,21 +227,6 @@ class SearchPOITool(BaseTool):
         "required": ["center_lng", "center_lat", "keywords"]
     }
 
-    map_provider: str = "amap"  # "google" 时 geocode / POI 搜索走 Google Maps（英文 / 海外场景）
-
-    class Config:
-        arbitrary_types_allowed = True
-
-    def _get_recommender(self):
-        """延迟加载推荐器，并确保 API key 已设置"""
-        if not hasattr(self, '_cached_recommender'):
-            from app.config import config
-            recommender = _new_recommender(self.map_provider)
-            if hasattr(config, 'amap') and config.amap and hasattr(config.amap, 'api_key'):
-                recommender.api_key = config.amap.api_key
-            object.__setattr__(self, '_cached_recommender', recommender)
-        return self._cached_recommender
-
     async def execute(
         self,
         center_lng: float,
@@ -273,7 +236,7 @@ class SearchPOITool(BaseTool):
     ) -> ToolResult:
         """搜索POI"""
         try:
-            recommender = self._get_recommender()
+            recommender = self.recommender
             center = f"{center_lng},{center_lat}"
 
             places = await recommender._search_pois(
@@ -333,7 +296,7 @@ class SearchPOITool(BaseTool):
             return BaseTool.fail_response(f"POI搜索错误: {str(e)}")
 
 
-class GenerateRecommendationTool(BaseTool):
+class GenerateRecommendationTool(_RecommendationTool):
     """智能推荐工具 - 使用 LLM 生成个性化推荐结果
 
     结合规则评分和 LLM 智能评分，生成更精准的推荐：
@@ -405,21 +368,6 @@ class GenerateRecommendationTool(BaseTool):
         "required": ["places", "center"]
     }
 
-    map_provider: str = "amap"  # "google" 时 geocode / POI 搜索走 Google Maps（英文 / 海外场景）
-
-    class Config:
-        arbitrary_types_allowed = True
-
-    def _get_recommender(self):
-        """延迟加载推荐器，并确保 API key 已设置"""
-        if not hasattr(self, '_cached_recommender'):
-            from app.config import config
-            recommender = _new_recommender(self.map_provider)
-            if hasattr(config, 'amap') and config.amap and hasattr(config.amap, 'api_key'):
-                recommender.api_key = config.amap.api_key
-            object.__setattr__(self, '_cached_recommender', recommender)
-        return self._cached_recommender
-
     async def execute(
         self,
         places: List[Dict],
@@ -435,7 +383,7 @@ class GenerateRecommendationTool(BaseTool):
             if not places:
                 return BaseTool.fail_response("没有候选场所可供推荐")
 
-            recommender = self._get_recommender()
+            recommender = self.recommender
             center_point = (center["lng"], center["lat"])
 
             # 1. 先用规则评分进行初步排序
