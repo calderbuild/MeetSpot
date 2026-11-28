@@ -2,7 +2,7 @@ import asyncio
 import time
 
 import api.index
-from api.index import MeetSpotRequest, assess_request_complexity
+from api.recommendations import MeetSpotRequest, assess_request_complexity
 from app.tool.meetspot_recommender import RecommendationResult
 
 
@@ -37,7 +37,7 @@ def test_agent_module_enabled():
 def test_complex_request_routes_to_agent():
     request = _complex_request()
 
-    complexity = assess_request_complexity(request)
+    complexity = assess_request_complexity(request, agent_available=True)
 
     assert complexity["use_agent"] is True
     assert complexity["complexity_score"] >= 40
@@ -49,7 +49,7 @@ def test_simple_request_routes_to_rule():
         keywords="咖啡馆",
     )
 
-    complexity = assess_request_complexity(request)
+    complexity = assess_request_complexity(request, agent_available=True)
 
     assert complexity["use_agent"] is False
 

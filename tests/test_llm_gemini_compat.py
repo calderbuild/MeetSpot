@@ -1,7 +1,9 @@
 import asyncio
 from types import SimpleNamespace
 
-import api.index
+from fastapi.testclient import TestClient
+
+from api.index import app
 from app.config import Config, LLMSettings
 from app.llm import LLM, apply_gemini_compat_params
 
@@ -158,8 +160,9 @@ def test_ai_chat_uses_gemini_safe_tokens_and_falls_back_to_deepseek(monkeypatch)
 
     monkeypatch.setattr("openai.AsyncOpenAI", FakeClient)
 
-    req = api.index.AIChatRequest(message="Where should we meet?", lang="en")
-    res = asyncio.run(api.index.ai_chat(req))
+    response = TestClient(app).post("/api/ai_chat", json={"message": "Where should we meet?", "lang": "en"})
+    assert response.status_code == 200
+    res = response.json()
     assert res["success"] is True
     assert res["mode"] == "llm"
     assert res["response"] == "DeepSeek chat reply"

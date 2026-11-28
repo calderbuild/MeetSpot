@@ -1,6 +1,6 @@
 import asyncio
 
-from api.index import MeetSpotRequest
+from api.recommendations import MeetSpotRequest
 from app import result_page
 from app.i18n import get_translations
 from types import SimpleNamespace

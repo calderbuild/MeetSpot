@@ -1,7 +1,7 @@
 import asyncio
 
 import api.index
-from api.index import MeetSpotRequest
+from api.recommendations import MeetSpotRequest
 
 
 def test_quota_disabled_when_limit_zero(monkeypatch):

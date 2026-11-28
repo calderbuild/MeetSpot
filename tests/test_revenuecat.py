@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 import api.index
-from api.index import MeetSpotRequest
+from api.recommendations import MeetSpotRequest
 from app.payment import revenuecat
 
 _REAL_CLIENT = httpx.AsyncClient

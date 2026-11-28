@@ -4,7 +4,7 @@ import asyncio
 import json
 
 import app.tool.qloo_client as qloo_client
-from api.index import MeetSpotRequest, assess_request_complexity
+from api.recommendations import MeetSpotRequest, assess_request_complexity
 from app import result_page
 from app.agent.meetspot_agent import MeetSpotAgent, create_meetspot_agent
 from app.agent.tools import GroupTasteTool
@@ -46,7 +46,7 @@ def test_tastes_force_rule_mode_even_for_complex_requests():
         user_requirements="quiet parking",
         tastes=["Barbie", "", "", ""],
     )
-    assert assess_request_complexity(request)["use_agent"] is False
+    assert assess_request_complexity(request, agent_available=True)["use_agent"] is False
 
 
 def test_group_taste_tool_reports_ranks_and_recognition(monkeypatch):
