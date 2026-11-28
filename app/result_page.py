@@ -19,7 +19,6 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoes
 from app import recommendation_ai
 from app.cities import city_for_locations
 from app.config import config
-from app.i18n import get_translations
 from app.geography import distance_meters
 from app.logger import logger
 from app.map_config import amap_browser_config
@@ -572,9 +571,13 @@ class ResultPage:
                 "\n    </script>"
             )
 
+        def label(key: str, english: str, chinese: str, **values: object) -> str:
+            default = english if language == "en" else chinese
+            return result_text(language, key, default, **values)
+
         return _templates.get_template("page.html").render(
             page=self, language=language, lang_attr=lang_attr,
-            labels=get_translations(language), cfg=cfg, year=datetime.now().year,
+            label=label, cfg=cfg, year=datetime.now().year,
             keyword_label=translate_keyword_label, primary_keyword=primary_keyword,
             social_image_url=SOCIAL_IMAGE_URL, canonical_url=canonical_url,
             meta_title=meta_title, meta_description=meta_description, meta_keywords=meta_keywords,
@@ -1134,10 +1137,10 @@ def _generate_search_process(
                 if (currentStep < steps.length) {
                     steps[currentStep].classList.add('active');
                     currentStep++;
-                    setTimeout(showNextStep, 1500); 
+                    setTimeout(showNextStep, 1500);
                 }
             }
-            setTimeout(showNextStep, 500); 
+            setTimeout(showNextStep, 500);
         });
         </script>"""
     return f"""

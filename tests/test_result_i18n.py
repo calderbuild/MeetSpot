@@ -1,4 +1,9 @@
 import asyncio
+import html
+import json
+import re
+
+import pytest
 
 from api.recommendations import MeetSpotRequest
 from app import result_page
@@ -172,3 +177,50 @@ def test_google_map_includes_heat_cells_and_english_labels(monkeypatch):
     assert 'var HEAT_CELLS = [{"lat": 39.99, "lng": 116.31, "heat": 0.75}]' in rendered
     assert "Shared taste (Qloo)" in rendered
     assert "AMapLoader.load" not in rendered
+
+
+@pytest.mark.parametrize(
+    ("language", "subtitle", "search_label"),
+    [("en", "Best meeting cafes selected for your group", "Search Again"),
+     ("zh", "为您找到的最佳会面咖啡馆", "重新搜索")],
+)
+def test_page_renders_with_incomplete_translations(monkeypatch, language, subtitle, search_label):
+    from app import i18n
+
+    _stub_transport_tips(monkeypatch)
+    page = result_page.ResultPage(
+        _sample_locations(), [], (116.318, 39.9975), "", "咖啡馆", language=language,
+    )
+    monkeypatch.setitem(i18n._cache, language, {})
+    rendered = asyncio.run(page.render())
+    assert subtitle in rendered
+    assert search_label in rendered
+
+    # Preserve the result formatter's behavior for an unrecognized placeholder.
+    monkeypatch.setitem(i18n._cache, language, {"result.header.subtitle": "{unavailable}"})
+    assert "{unavailable}" in asyncio.run(page.render())
+
+
+@pytest.mark.parametrize(
+    ("provider", "label_assignment"),
+    [("google", "var BEST_POINT_LABEL = "), ("amap", "labelText = ")],
+)
+def test_script_and_copy_labels_preserve_plain_text(monkeypatch, provider, label_assignment):
+    from app import i18n
+
+    _stub_transport_tips(monkeypatch)
+    label = """Ryan's "A & B" <group>"""
+    monkeypatch.setitem(i18n._cache, "en", {
+        **get_translations("en"), "result.map.best_point": label, "result.nav.copied": label,
+    })
+    page = result_page.ResultPage(
+        _sample_locations(), [], (116.318, 39.9975), "", "咖啡馆",
+        map_provider=provider, language="en",
+    )
+    rendered = asyncio.run(page.render())
+    assignment = re.search(re.escape(label_assignment) + r'(".*")', rendered)
+    assert assignment
+    value = json.loads(assignment.group(1))
+    assert value == label
+    copied_label = re.search(r'data-copied-label="([^"]*)"', rendered)
+    assert copied_label and html.unescape(copied_label.group(1)) == label

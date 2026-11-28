@@ -1,9 +1,9 @@
 
     <script type="text/javascript">
         var markersData = {{ markers|tojson }};
-        var GOOGLE_MAPS_API_KEY = "{{ google_key }}";
-        var BEST_POINT_LABEL = "{{ best_label }}";
-        var MAP_LOAD_ERROR = "{{ load_error }}";
+        var GOOGLE_MAPS_API_KEY = {{ google_key|js_string }};
+        var BEST_POINT_LABEL = {{ best_label|js_string }};
+        var MAP_LOAD_ERROR = {{ load_error|js_string }};
         var CENTER_LAT = {{ center[1] }};
         var CENTER_LNG = {{ center[0] }};
         var HEAT_CELLS = {{ heat_cells|tojson }};

@@ -1,20 +1,20 @@
 
     <script type="text/javascript">
         var markersData = {{ markers|tojson }};
-        window._AMapSecurityConfig = { securityJsCode: "{{ amap.security_js_code }}" };
+        window._AMapSecurityConfig = { securityJsCode: {{ amap.security_js_code|js_string }} };
         window.onload = function() {
             var script = document.createElement('script');
             script.type = 'text/javascript';
             script.src = 'https://webapi.amap.com/loader.js';
             script.onload = function() {
                 AMapLoader.load({
-                    key: "{{ amap.api_key }}",
+                    key: {{ amap.api_key|js_string }},
                     version: "2.0",
                     plugins: ["AMap.Scale", "AMap.ToolBar"],
                     AMapUI: { version: "1.1", plugins: ["overlay/SimpleMarker"] }
                 })
                 .then(function(AMap) { initMap(AMap); })
-                .catch(function(e) { console.error('{{ load_error }}:', e); });
+                .catch(function(e) { console.error({{ (load_error ~ ':')|js_string }}, e); });
             };
             document.body.appendChild(script);
             animateCafeCards();
@@ -32,7 +32,7 @@
                 var labelText = '';
                 if (item.icon === 'center') {
                     color = '#06D6A0';
-                    labelText = '{{ best_label }}';
+                    labelText = {{ best_label|js_string }};
                 } else if (item.icon === 'location') {
                     color = '#0A4D68';
                     labelText = item.name.includes(': ') ? item.name.split(': ')[1] : item.name;

@@ -25,7 +25,7 @@
         .legend-taste { background: rgba(6, 214, 160, 0.35); transform: scale(0.6); }
         .legend-center { background-color: var(--brand-secondary, #06D6A0); }  /* 薄荷绿 - 中心点 */
         .legend-location { background-color: var(--brand-primary, #0A4D68); }  /* 深海蓝 - 参与地点 */
-        .legend-place { background-color: var(--brand-accent, #FF6B35); }  /* 日落橙 - 推荐场所 */ 
+        .legend-place { background-color: var(--brand-accent, #FF6B35); }  /* 日落橙 - 推荐场所 */
         .location-table { width: 100%; border-collapse: collapse; border-radius: 8px; overflow: hidden; margin-bottom: 25px; box-shadow: 0 0 8px rgba(0, 0, 0, 0.1); }
         .location-table th, .location-table td { padding: 15px; text-align: left; border-bottom: 1px solid #eee; }
         .location-table th { background-color: var(--primary-light); color: white; font-weight: 600; }
