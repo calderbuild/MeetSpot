@@ -3,11 +3,11 @@ from types import SimpleNamespace
 
 import api.index
 from app.config import Config, LLMSettings
-from app.llm import LLM, _apply_gemini_compat_params
+from app.llm import LLM, apply_gemini_compat_params
 
 
 def test_gemini_compat_params_enforces_safe_defaults_and_no_none():
-    flash = _apply_gemini_compat_params(
+    flash = apply_gemini_compat_params(
         {"model": "gemini-3.5-flash-lite", "max_tokens": 500},
         "https://generativelanguage.googleapis.com/v1beta/openai/",
         "gemini-3.5-flash-lite",
@@ -16,7 +16,7 @@ def test_gemini_compat_params_enforces_safe_defaults_and_no_none():
     assert flash["reasoning_effort"] == "minimal"
     assert "extra_body" not in flash
 
-    quality = _apply_gemini_compat_params(
+    quality = apply_gemini_compat_params(
         {"model": "gemini-4-hydrogen", "max_tokens": 4096, "reasoning_effort": "none"},
         "https://generativelanguage.googleapis.com/v1beta/openai/",
         "gemini-4-hydrogen",
@@ -25,7 +25,7 @@ def test_gemini_compat_params_enforces_safe_defaults_and_no_none():
     assert quality["reasoning_effort"] == "low"
 
     # Non-Gemini endpoints remain completely untouched
-    ds = _apply_gemini_compat_params(
+    ds = apply_gemini_compat_params(
         {"model": "deepseek-flash", "max_tokens": 500},
         "https://api.deepseek.com",
         "deepseek-flash",

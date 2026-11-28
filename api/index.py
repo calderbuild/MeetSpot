@@ -746,6 +746,7 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
             }
 
         from openai import AsyncOpenAI
+        from app.llm import apply_gemini_compat_params
 
         system_prompt = (
             MEETSPOT_SYSTEM_PROMPT_EN if lang == "en" else MEETSPOT_SYSTEM_PROMPT
@@ -763,16 +764,16 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
         for idx, (p_key, p_base, p_model) in enumerate(providers):
             try:
                 client = AsyncOpenAI(api_key=p_key, base_url=p_base)
-                is_gemini = "generativelanguage.googleapis.com" in p_base.lower()
-                is_gemini4 = p_model.startswith("gemini-4")
-                req_kwargs = {
-                    "model": p_model,
-                    "messages": messages,
-                    "max_tokens": (8192 if is_gemini4 else 4096) if is_gemini else 500,
-                    "temperature": 0.7,
-                }
-                if is_gemini:
-                    req_kwargs["reasoning_effort"] = "low" if is_gemini4 else "minimal"
+                req_kwargs = apply_gemini_compat_params(
+                    {
+                        "model": p_model,
+                        "messages": messages,
+                        "max_tokens": 500,
+                        "temperature": 0.7,
+                    },
+                    p_base,
+                    p_model,
+                )
                 print(f"[AI Chat] calling LLM ({p_model}), messages: {len(messages)}")
                 response = await client.chat.completions.create(**req_kwargs)
                 choice = response.choices[0] if response.choices else None

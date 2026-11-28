@@ -30,7 +30,7 @@ def _is_gemini_endpoint(base_url: Optional[str]) -> bool:
     return GEMINI_OPENAI_HOST in (base_url or "").lower()
 
 
-def _apply_gemini_compat_params(
+def apply_gemini_compat_params(
     params: dict, base_url: Optional[str], model: str
 ) -> dict:
     """Apply Gemini 3/4 OpenAI-compatible safeguards without mutating non-Gemini calls."""
@@ -432,7 +432,7 @@ class LLM:
 
             if not stream:
                 # Non-streaming request (with optional cross-provider fallback)
-                call_params = _apply_gemini_compat_params(params, self.base_url, self.model)
+                call_params = apply_gemini_compat_params(params, self.base_url, self.model)
                 try:
                     response = await self.client.chat.completions.create(
                         **call_params, stream=False
@@ -480,7 +480,7 @@ class LLM:
             # Streaming request, For streaming, update estimated token count before making the request
             self.update_token_count(input_tokens)
 
-            stream_params = _apply_gemini_compat_params(params, self.base_url, self.model)
+            stream_params = apply_gemini_compat_params(params, self.base_url, self.model)
             response = await self.client.chat.completions.create(
                 **stream_params, stream=True
             )
@@ -824,7 +824,7 @@ class LLM:
                     temperature if temperature is not None else self.temperature
                 )
 
-            call_params = _apply_gemini_compat_params(params, self.base_url, self.model)
+            call_params = apply_gemini_compat_params(params, self.base_url, self.model)
             try:
                 response: ChatCompletion = await self.client.chat.completions.create(
                     **call_params, stream=False
