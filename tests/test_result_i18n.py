@@ -57,7 +57,7 @@ def _make_recommender(monkeypatch):
     async def _fake_transport_tips(*args, **kwargs):
         return "<li><i class='bx bx-train'></i>Take Metro Line 4 and arrive 10 minutes early</li>"
 
-    monkeypatch.setattr(recommender, "_llm_generate_transport_tips", _fake_transport_tips)
+    monkeypatch.setattr("app.recommendation_ai.generate_transport_tips", _fake_transport_tips)
     return recommender
 
 

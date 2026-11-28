@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Dict, List
 from app.tool.base import BaseTool, ToolResult
 from app.geography import distance_meters, geographic_center
 from app.logger import logger
+from app.recommendation_ai import rerank_places
 from app.ranking import rank_places
 
 
@@ -296,7 +297,7 @@ class SearchPOITool(_RecommendationTool):
             return BaseTool.fail_response(f"POI搜索错误: {str(e)}")
 
 
-class GenerateRecommendationTool(_RecommendationTool):
+class GenerateRecommendationTool(BaseTool):
     """智能推荐工具 - 使用 LLM 生成个性化推荐结果
 
     结合规则评分和 LLM 智能评分，生成更精准的推荐：
@@ -383,7 +384,6 @@ class GenerateRecommendationTool(_RecommendationTool):
             if not places:
                 return BaseTool.fail_response("没有候选场所可供推荐")
 
-            recommender = self.recommender
             center_point = (center["lng"], center["lat"])
 
             # 1. 先用规则评分进行初步排序
@@ -397,7 +397,7 @@ class GenerateRecommendationTool(_RecommendationTool):
             # 2. 如果启用 LLM 智能排序，进行重排序
             if use_llm_ranking and participant_locations:
                 logger.info("启用 LLM 智能排序")
-                ranked = await recommender._llm_smart_ranking(
+                ranked = await rerank_places(
                     places=ranked,
                     user_requirements=user_requirements,
                     participant_locations=participant_locations or [],

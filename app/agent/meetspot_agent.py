@@ -100,7 +100,7 @@ class MeetSpotAgent(BaseAgent):
                 GeocodeTool(map_provider=provider),
                 CalculateCenterTool(map_provider=provider),
                 SearchPOITool(map_provider=provider),
-                GenerateRecommendationTool(map_provider=provider),
+                GenerateRecommendationTool(),
             )
             # Qloo 只有海外口味信号，口味工具只给 Google 路径
             if provider == "google":

@@ -75,7 +75,7 @@ def _make_recommender(monkeypatch, geocode_map):
     )
     monkeypatch.setattr(recommender, "_generate_html_page", _fake_generate_html_page)
     monkeypatch.setattr(
-        recommender, "_llm_generate_transport_tips", _fake_transport_tips
+        "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )
     return recommender
 
