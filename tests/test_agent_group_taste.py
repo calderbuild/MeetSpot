@@ -139,14 +139,16 @@ def test_taste_requests_skip_the_free_limit_during_judging(monkeypatch):
 
     taste = MeetSpotRequest(locations=["a", "b"], tastes=["Barbie", ""])
     plain = MeetSpotRequest(locations=["a", "b"])
-    assert index._judging_exempt(taste) and not index._judging_exempt(plain)
+    class JudgingDate(date):
+        current = date(2026, 11, 16)
 
-    class After(date):
         @classmethod
         def today(cls):
-            return date(2026, 11, 17)
+            return cls.current
 
-    monkeypatch.setattr(index, "date", After)
+    monkeypatch.setattr(index, "date", JudgingDate)
+    assert index._judging_exempt(taste) and not index._judging_exempt(plain)
+    JudgingDate.current = date(2026, 11, 17)
     assert not index._judging_exempt(taste)
 
 
