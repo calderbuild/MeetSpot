@@ -104,11 +104,8 @@ if not chat.llm_available:
 if not config_available and os.getenv("AMAP_API_KEY"):
     try:
         # 创建最小化推荐器
-        import asyncio
-        import hashlib
         from types import SimpleNamespace
-        import time
-        from datetime import datetime
+        from app.result_files import write_result_page
 
         class MinimalCafeRecommender:
             """最小化推荐器，完整配置不可用时的降级路径"""
@@ -127,16 +124,8 @@ if not config_available and os.getenv("AMAP_API_KEY"):
                         locations, keywords, user_requirements
                     )
 
-                    # 生成HTML文件
-                    html_filename = f"place_recommendation_{datetime.now().strftime('%Y%m%d%H%M%S')}_{hashlib.md5(str(time.time()).encode()).hexdigest()[:8]}.html"
-                    html_path = f"workspace/js_src/{html_filename}"
-
-                    # 确保目录存在
-                    os.makedirs("workspace/js_src", exist_ok=True)
-
-                    # 写入HTML文件
-                    with open(html_path, "w", encoding="utf-8") as f:
-                        f.write(result_html)
+                    html_path = await asyncio.to_thread(write_result_page, result_html, keep_previous=None)
+                    html_filename = os.path.basename(html_path)
 
                     # 返回结果对象
                     return SimpleNamespace(

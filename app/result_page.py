@@ -4,13 +4,11 @@ import asyncio
 import html
 import json
 import os
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import aiofiles
 from functools import partial
 
 from jinja2.utils import htmlsafe_json_dumps
@@ -22,6 +20,7 @@ from app.config import config
 from app.geography import distance_meters
 from app.logger import logger
 from app.map_config import amap_browser_config
+from app.result_files import write_result_page
 from app.seo_content import BASE_URL, SOCIAL_IMAGE_URL, seo_content_generator
 from app.tool.qloo_client import pct_to_rank
 from app.venue_display import (
@@ -40,26 +39,6 @@ _templates = Environment(
 _templates.filters["js_string"] = partial(htmlsafe_json_dumps, ensure_ascii=False)
 _templates.policies["json.dumps_kwargs"] = {"sort_keys": False}
 
-
-def _cleanup_old_html_files(directory: str, max_files: int = 50):
-    """清理旧的 HTML 文件，保留最新的 max_files 个"""
-    try:
-        files = []
-        for f in os.listdir(directory):
-            if f.endswith(".html") and f.startswith("place_recommendation_"):
-                file_path = os.path.join(directory, f)
-                files.append((file_path, os.path.getmtime(file_path)))
-
-        # 按修改时间排序，删除旧文件
-        files.sort(key=lambda x: x[1], reverse=True)
-        for file_path, _ in files[max_files:]:
-            try:
-                os.remove(file_path)
-                logger.debug(f"清理旧 HTML 文件: {file_path}")
-            except Exception:
-                pass
-    except Exception as e:
-        logger.warning(f"清理 HTML 文件时出错: {e}")
 
 @dataclass
 class ResultPage:
@@ -82,21 +61,7 @@ class ResultPage:
 
     async def write(self) -> str:
         html_content = await self.render()
-        timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        unique_id = str(uuid.uuid4())[:8]
-        file_name = f"place_recommendation_{timestamp}_{unique_id}.html"
-
-        workspace_js_src_path = os.path.join("workspace", "js_src")
-        os.makedirs(workspace_js_src_path, exist_ok=True)
-
-        # 清理旧文件，防止累积
-        _cleanup_old_html_files(workspace_js_src_path, max_files=50)
-
-        file_path = os.path.join(workspace_js_src_path, file_name)
-
-        async with aiofiles.open(file_path, "w", encoding="utf-8") as f:
-            await f.write(html_content)
-        return file_path
+        return await asyncio.to_thread(write_result_page, html_content)
 
     async def render(self) -> str:
         language = normalize_language(self.language)
