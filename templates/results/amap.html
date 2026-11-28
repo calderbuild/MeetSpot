@@ -35,13 +35,15 @@
                     labelText = {{ best_label|js_string }};
                 } else if (item.icon === 'location') {
                     color = '#0A4D68';
-                    labelText = item.name.includes(': ') ? item.name.split(': ')[1] : item.name;
+                    labelText = item.label;
                 }
                 if (item.icon === 'center' || item.icon === 'location') {
-                    markerContent = `<div style="display:flex;flex-direction:column;align-items:center;">
-                        <div style="background-color: ${color}; width: 28px; height: 28px; border-radius: 14px; border: 3px solid white; box-shadow: 0 2px 8px rgba(0,0,0,0.3);"></div>
-                        <div style="background: white; padding: 4px 8px; border-radius: 4px; margin-top: 4px; font-size: 12px; font-weight: bold; color: #333; box-shadow: 0 2px 6px rgba(0,0,0,0.15); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis;">${labelText}</div>
-                    </div>`;
+                    markerContent = document.createElement('div');
+                    markerContent.style.cssText = 'display:flex;flex-direction:column;align-items:center;';
+                    var dot = document.createElement('div');
+                    dot.style.cssText = `background-color:${color};width:28px;height:28px;border-radius:14px;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.3);`;
+                    markerContent.appendChild(dot);
+                    markerContent.appendChild(mapTextNode(labelText, 'background:white;padding:4px 8px;border-radius:4px;margin-top:4px;font-size:12px;font-weight:bold;color:#333;box-shadow:0 2px 6px rgba(0,0,0,0.15);white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis;'));
                 } else {
                     markerContent = `<div style="background-color: #FF6B35; width: 24px; height: 24px; border-radius: 12px; border: 2px solid white; box-shadow: 0 0 5px rgba(0,0,0,0.3);"></div>`;
                 }
@@ -50,7 +52,7 @@
                     title: item.name, anchor: 'center', offset: new AMap.Pixel(0, item.icon === 'place' ? 0 : -20)
                 });
                 var infoWindow = new AMap.InfoWindow({
-                    content: '<div style="padding:10px;font-size:14px;">' + item.name + '</div>',
+                    content: mapTextNode(item.name, 'padding:10px;font-size:14px;'),
                     offset: new AMap.Pixel(0, -12)
                 });
                 marker.on('click', function() { infoWindow.open(map, marker.getPosition()); });
@@ -74,5 +76,6 @@
                  map.setFitView(mapMarkers);
             }
         }
+{% include 'map-text.js' %}
 {% include 'cards.js' %}
     </script>

@@ -1,0 +1,48 @@
+
+            <div class="cafe-card" title="{{ score_title }}">
+                <div class="cafe-img">
+                    <i class='bx {{ cfg.icon_card }}'></i>
+                </div>
+                <div class="cafe-content">
+                    <div class="cafe-header">
+                        <div>
+                            <h3 class="cafe-name">{{ place.name }}</h3>
+                        </div>
+                        <span class="cafe-rating">{{ rating_label }}: {{ rating }}</span>
+                    </div>{% if place.get('_recommendation_reason') %}
+                        <div class="cafe-reason">
+                            <i class='bx bx-bulb'></i>
+                            <span>{{ place._recommendation_reason }}</span>
+                        </div>{% endif %}{{ taste_fit|safe }}
+                    <div class="cafe-details">
+                        <div class="cafe-info">
+                            <i class='bx bx-map'></i>
+                            <div class="cafe-info-text">{{ address }}</div>
+                        </div>
+                        <div class="cafe-info">
+                            <i class='bx bx-time'></i>
+                            <div class="cafe-info-text">{{ business_hours }}</div>
+                        </div>
+                        <div class="cafe-info">
+                            <i class='bx bx-phone'></i>
+                            <div class="cafe-info-text">{{ tel }}</div>
+                        </div>
+                        <div class="cafe-tags">
+                            {% for tag in tags %}<span class='cafe-tag'>{{ tag }}</span>{% endfor %}
+                        </div>{% if match_tags %}
+                        <div class="requirement-match">
+                            {% for tag_class, tooltip, icon, label in match_tags %}<span class='match-tag {{ tag_class }}' title='{{ tooltip }}'><i class='bx {{ icon }}'></i>{{ label }}</span>{% endfor %}
+                        </div>{% endif %}
+                    </div>
+                    <div class="cafe-footer">
+                        <div class="cafe-distance">
+                            <i class='bx bx-walk'></i> {{ distance_text }}
+                        </div>
+                        <div class="cafe-actions">
+                            <a href="{{ navigation_url }}" target="_blank">
+                                <i class='bx bx-navigation'></i>{{ navigate }}
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>

@@ -2,6 +2,7 @@ import asyncio
 import html
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -224,3 +225,52 @@ def test_script_and_copy_labels_preserve_plain_text(monkeypatch, provider, label
     assert value == label
     copied_label = re.search(r'data-copied-label="([^"]*)"', rendered)
     assert copied_label and html.unescape(copied_label.group(1)) == label
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_result_fields_round_trip_across_html_map_and_schema(monkeypatch, language):
+    _stub_transport_tips(monkeypatch)
+    text = """River & "Sky" <Gallery>: Ada's"""
+    loc = {**_sample_locations()[0], "name": text, "formatted_address": text}
+    place = {
+        **_sample_places()[0], "name": text, "address": text,
+        "business_hours": text, "tel": text, "tag": [text],
+        "_matched_requirements": [text], "_recommendation_reason": text,
+    }
+    commute = {"transport_mode": "TRANSIT", "attempts": [{
+        "accepted": True, "label": text,
+        "durations": [{"participant": text, "duration_minutes": 15}],
+    }]}
+    keyword = "<Gallery>&Map"
+    page = result_page.ResultPage(
+        [loc], [place], (116.318, 39.9975), "WiFi " + text, keyword,
+        language=language, commute_check=commute, fallback_used=True, fallback_keyword=keyword,
+    )
+    rendered = asyncio.run(page.render())
+    assert "<Gallery>" not in rendered
+    for pattern in (
+        r'<td>1</td><td>(.*?)</td>',
+        r'<h3 class="cafe-name">(.*?)</h3>',
+        r"<span class='cafe-tag'>(.*?)</span>",
+        r'<div class="ai-place-name">(.*?)</div>',
+        r"<span class=''>((?:.*?): 15min)</span>",
+    ):
+        match = re.search(pattern, rendered)
+        assert match and html.unescape(match[1]) in (text, text + ": 15min")
+    assert keyword in html.unescape(re.search(r'<span class="fallback-notice-keyword">(.*?)</span>', rendered)[1])
+    reason = re.search(r'<div class="cafe-reason">.*?<span>(.*?)</span>', rendered, re.S)
+    assert reason and html.unescape(reason[1]) == text
+    marker_data = json.loads(re.search(r'var markersData = (.*);', rendered)[1])
+    assert marker_data[1]["label"] == text
+    assert marker_data[2]["name"] == text
+    schema = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', rendered, re.S)[1])
+    assert schema["@graph"][0]["name"] == text
+    href = html.unescape(re.search(r'href="(https://uri\.amap\.com/marker[^"]*)"', rendered)[1])
+    assert parse_qs(urlsplit(href).query)["name"] == [text]
+    assert text in result_page.format_result_text([loc], [place], "page.html", text, language=language)
+
+
+def test_taste_reason_is_plain_text_until_rendered():
+    reason = result_page.taste_reason({"_taste": {
+        "fair_pct": 1.0, "pool": 1, "people": [{"name": "A & B", "because": {"name": "<Gallery>"}}],
+    }})
+    assert "A & B via <Gallery>" in reason

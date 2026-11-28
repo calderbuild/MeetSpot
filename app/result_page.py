@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 
 from functools import partial
 
@@ -133,34 +134,9 @@ class ResultPage:
             logger.warning(f"SEO meta fallback: {exc}")
             schema_graph = []
 
-        meta_title = (
-            html.escape(meta_tags.get("title", ""))
-            or f"{city_name}聚会地点推荐 - MeetSpot"
-        )
-        meta_description = html.escape(
-            meta_tags.get("description", "MeetSpot帮助团队计算公平的会面地点。")
-        )
-        meta_keywords = html.escape(
-            meta_tags.get("keywords", f"{city_name},{primary_keyword}")
-        )
-        schema_block = ""
-        if schema_graph:
-            schema_block = json.dumps(
-                {
-                    "@context": "https://schema.org",
-                    "@graph": [g for g in schema_graph if g],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        canonical_url = f"{BASE_URL}/"
-        schema_script = ""
-        if schema_block:
-            schema_script = (
-                '\n    <script type="application/ld+json">\n'
-                f"{schema_block}\n"
-                "    </script>\n"
-            )
+        meta_title = meta_tags.get("title") or f"{city_name}聚会地点推荐 - MeetSpot"
+        meta_description = meta_tags.get("description", "MeetSpot帮助团队计算公平的会面地点。")
+        meta_keywords = meta_tags.get("keywords", f"{city_name},{primary_keyword}")
 
         search_process_html = _generate_search_process(
             self.locations,
@@ -185,6 +161,7 @@ class ResultPage:
                     )
                     if language == "en"
                     else f"地点{idx + 1}: {loc['name']}",
+                    "label": loc["name"],
                     "position": [loc["lng"], loc["lat"]],
                     "icon": "location",
                 }
@@ -211,10 +188,6 @@ class ResultPage:
         }
         all_markers = [center_marker] + location_markers + place_markers
 
-        location_rows_html = ""
-        for idx, loc in enumerate(self.locations):
-            location_rows_html += f"<tr><td>{idx + 1}</td><td>{loc['name']}</td><td>{loc['formatted_address']}</td></tr>"
-
         location_distance_html = ""
         for loc in self.locations:
             distance = (
@@ -225,12 +198,12 @@ class ResultPage:
                     language,
                     "result.transport.distance_item",
                     "<strong>{name}</strong>: about <span class='distance'>{distance:.1f} km</span> from the midpoint",
-                    name=loc["name"],
+                    name=html.escape(loc["name"]),
                     distance=distance,
                 )
                 if language == "en"
                 else (
-                    f"<strong>{loc['name']}</strong>: 距离中心点约 <span class='distance'>{distance:.1f} 公里</span>"
+                    f"<strong>{html.escape(loc['name'])}</strong>: 距离中心点约 <span class='distance'>{distance:.1f} 公里</span>"
                 )
             )
             location_distance_html += (
@@ -303,64 +276,47 @@ class ResultPage:
             elif not isinstance(tags, list):
                 tags = []
 
-            tags_html = "".join(
-                [
-                    f"<span class='cafe-tag'>{tg.strip()}</span>"
-                    for tg in tags
-                    if tg.strip()
-                ]
-            )
-            if not tags_html:
-                tags_html = f"<span class='cafe-tag'>{cfg['noun_singular']}</span>"
+            tags = [tag.strip() for tag in tags if tag.strip()] or [cfg["noun_singular"]]
 
-            # 需求匹配置信度标签
             matched_reqs = place.get("_matched_requirements", [])
             confidence_map = place.get("_requirement_confidence", {})
-            requirement_match_html = ""
-            if matched_reqs:
-                match_tags = []
-                for req in matched_reqs:
-                    confidence = confidence_map.get(req, "low")
-                    if confidence == "high":
-                        icon = "bx-check-circle"
-                        tag_class = "match-tag-high"
-                        tooltip = (
-                            result_text(
-                                language, "result.match.verified", "Verified"
-                            )
-                            if language == "en"
-                            else "已验证"
+            match_tags = []
+            for req in matched_reqs:
+                confidence = confidence_map.get(req, "low")
+                if confidence == "high":
+                    icon = "bx-check-circle"
+                    tag_class = "match-tag-high"
+                    tooltip = (
+                        result_text(
+                            language, "result.match.verified", "Verified"
                         )
-                    elif confidence == "medium":
-                        icon = "bx-check"
-                        tag_class = "match-tag-medium"
-                        tooltip = (
-                            result_text(
-                                language, "result.match.brand_signal", "Brand signal"
-                            )
-                            if language == "en"
-                            else "品牌特征"
-                        )
-                    else:
-                        icon = "bx-question-mark"
-                        tag_class = "match-tag-low"
-                        tooltip = (
-                            result_text(
-                                language,
-                                "result.match.confirm",
-                                "Suggested, please confirm",
-                            )
-                            if language == "en"
-                            else "建议确认"
-                        )
-                    label = translate_requirement_label(req, language)
-                    match_tags.append(
-                        f"<span class='match-tag {tag_class}' title='{tooltip}'><i class='bx {icon}'></i>{label}</span>"
+                        if language == "en"
+                        else "已验证"
                     )
-                requirement_match_html = f"""
-                        <div class="requirement-match">
-                            {"".join(match_tags)}
-                        </div>"""
+                elif confidence == "medium":
+                    icon = "bx-check"
+                    tag_class = "match-tag-medium"
+                    tooltip = (
+                        result_text(
+                            language, "result.match.brand_signal", "Brand signal"
+                        )
+                        if language == "en"
+                        else "品牌特征"
+                    )
+                else:
+                    icon = "bx-question-mark"
+                    tag_class = "match-tag-low"
+                    tooltip = (
+                        result_text(
+                            language,
+                            "result.match.confirm",
+                            "Suggested, please confirm",
+                        )
+                        if language == "en"
+                        else "建议确认"
+                    )
+                label = translate_requirement_label(req, language)
+                match_tags.append((tag_class, tooltip, icon, label))
 
             lng_str, lat_str = place.get("location", ",").split(",")
             distance_text = (
@@ -381,16 +337,6 @@ class ResultPage:
                 )
                 map_link_coords = f"{lng},{lat}"
 
-            # 获取推荐理由
-            recommendation_reason = place.get("_recommendation_reason", "")
-            reason_html = ""
-            if recommendation_reason:
-                reason_html = f"""
-                        <div class="cafe-reason">
-                            <i class='bx bx-bulb'></i>
-                            <span>{recommendation_reason}</span>
-                        </div>"""
-
             total_score = place.get("_score", 0)
             score_title = (
                 result_text(
@@ -403,47 +349,23 @@ class ResultPage:
                 else f"综合评分: {total_score:.0f}/100"
             )
 
-            place_cards_html += f'''
-            <div class="cafe-card" title="{score_title}">
-                <div class="cafe-img">
-                    <i class='bx {cfg["icon_card"]}'></i>
-                </div>
-                <div class="cafe-content">
-                    <div class="cafe-header">
-                        <div>
-                            <h3 class="cafe-name">{place["name"]}</h3>
-                        </div>
-                        <span class="cafe-rating">{result_text(language, "result.place.rating_label", "Rating") if language == "en" else "评分"}: {rating}</span>
-                    </div>{reason_html}{render_taste_fit(place)}
-                    <div class="cafe-details">
-                        <div class="cafe-info">
-                            <i class='bx bx-map'></i>
-                            <div class="cafe-info-text">{address}</div>
-                        </div>
-                        <div class="cafe-info">
-                            <i class='bx bx-time'></i>
-                            <div class="cafe-info-text">{business_hours}</div>
-                        </div>
-                        <div class="cafe-info">
-                            <i class='bx bx-phone'></i>
-                            <div class="cafe-info-text">{tel}</div>
-                        </div>
-                        <div class="cafe-tags">
-                            {tags_html}
-                        </div>{requirement_match_html}
-                    </div>
-                    <div class="cafe-footer">
-                        <div class="cafe-distance">
-                            <i class='bx bx-walk'></i> {distance_text}
-                        </div>
-                        <div class="cafe-actions">
-                            <a href="https://uri.amap.com/marker?position={map_link_coords}&name={place["name"]}" target="_blank">
-                                <i class='bx bx-navigation'></i>{result_text(language, "result.place.navigate", "Navigate") if language == "en" else "导航"}
-                            </a>
-                        </div>
-                    </div>
-                </div>
-            </div>'''
+            navigation_query = urlencode({"position": map_link_coords, "name": place["name"]}, safe=",")
+            place_cards_html += _templates.get_template("place-card.html").render(
+                place=place,
+                cfg=cfg,
+                score_title=score_title,
+                rating=rating,
+                rating_label=result_text(language, "result.place.rating_label", "Rating") if language == "en" else "评分",
+                taste_fit=render_taste_fit(place),
+                address=address,
+                business_hours=business_hours,
+                tel=tel,
+                tags=tags,
+                match_tags=match_tags,
+                distance_text=distance_text,
+                navigation_url=f"https://uri.amap.com/marker?{navigation_query}",
+                navigate=result_text(language, "result.place.navigate", "Navigate") if language == "en" else "导航",
+            )
 
         # 空状态设计：如果没有找到推荐结果
         if not self.places:
@@ -529,7 +451,7 @@ class ResultPage:
                 "\n    var _hmt = _hmt || [];"
                 "\n    (function() {"
                 '\n        var hm = document.createElement("script");'
-                f'\n        hm.src = "https://hm.baidu.com/hm.js?{baidu_tongji_id}";'
+                f'\n        hm.src = {htmlsafe_json_dumps("https://hm.baidu.com/hm.js?" + baidu_tongji_id)};'
                 '\n        var s = document.getElementsByTagName("script")[0];'
                 "\n        s.parentNode.insertBefore(hm, s);"
                 "\n    })();"
@@ -544,10 +466,10 @@ class ResultPage:
             page=self, language=language, lang_attr=lang_attr,
             label=label, cfg=cfg, year=datetime.now().year,
             keyword_label=translate_keyword_label, primary_keyword=primary_keyword,
-            social_image_url=SOCIAL_IMAGE_URL, canonical_url=canonical_url,
+            social_image_url=SOCIAL_IMAGE_URL, canonical_url=f"{BASE_URL}/",
             meta_title=meta_title, meta_description=meta_description, meta_keywords=meta_keywords,
-            schema_script=schema_script, analytics_script=analytics_script, dynamic_style=dynamic_style,
-            search_process_html=search_process_html, location_rows_html=location_rows_html,
+            schema_graph=schema_graph, analytics_script=analytics_script, dynamic_style=dynamic_style,
+            search_process_html=search_process_html,
             place_cards_html=place_cards_html, location_distance_html=location_distance_html,
             transport_tips_html=transport_tips_html, map_script_block=map_script_block,
         )
@@ -588,7 +510,7 @@ def taste_reason(place: Dict) -> str:
     reason = f"Works for everyone: nobody ranks it below #{worst} of {taste['pool']} nearby options."
     if becauses:
         reason += " " + "; ".join(becauses) + "."
-    return html.escape(reason)
+    return reason
 
 def render_taste_fit(place: Dict) -> str:
     taste = place.get("_taste")
@@ -719,7 +641,7 @@ def render_commute_check(
     heading = (
         "Real commute-time fairness check" if is_en else "真实通勤时间公平性核验"
     )
-    mode_label = commute_check.get("transport_mode", "TRANSIT")
+    mode_label = html.escape(commute_check.get("transport_mode", "TRANSIT"))
     intro = (
         f"Straight-line distance can hide unfair commutes. Checked real {mode_label.lower()} "
         "time for each candidate center against everyone's stated budget:"
@@ -749,13 +671,13 @@ def render_commute_check(
             )
             span_class = "over-budget" if over_budget else ""
             duration_spans.append(
-                f"<span class='{span_class}'>{d['participant']}: {minutes_text}</span>"
+                f"<span class='{span_class}'>{html.escape(d['participant'])}: {minutes_text}</span>"
             )
         attempt_blocks.append(
             f"""
             <div class="ai-commute-attempt {status_class}">
                 <div class="ai-commute-attempt-label">
-                    {attempt.get("label", "")}{f" · taste overlap {attempt['taste_heat'] * 100:.0f}%" if attempt.get("taste_heat") is not None else ""}
+                    {html.escape(attempt.get("label", ""))}{f" · taste overlap {attempt['taste_heat'] * 100:.0f}%" if attempt.get("taste_heat") is not None else ""}
                     <span class="ai-commute-status {status_class}">{status_text}</span>
                 </div>
                 <div class="ai-commute-durations">{"".join(duration_spans)}</div>
@@ -794,7 +716,7 @@ def _generate_search_process(
             <div class='ai-location-item'>
                 <span class='ai-loc-num'>{idx + 1}</span>
                 <div class='ai-loc-info'>
-                    <strong>{loc["name"]}</strong>
+                    <strong>{html.escape(loc["name"])}</strong>
                     <span class='ai-coords'>({lat:.4f}°N, {lng:.4f}°E)</span>
                 </div>
             </div>"""
@@ -889,10 +811,10 @@ def _generate_search_process(
             )
             q = "&quot;"
             if language == "en":
-                req_intro = f"From your request {q}<em>{user_requirements}</em>{q}, MeetSpot detected:"
+                req_intro = f"From your request {q}<em>{html.escape(user_requirements)}</em>{q}, MeetSpot detected:"
             else:
                 req_intro = (
-                    f"从您的需求 {q}<em>{user_requirements}</em>{q} 中识别到："
+                    f"从您的需求 {q}<em>{html.escape(user_requirements)}</em>{q} 中识别到："
                 )
             l1_name = "POI tag match" if language == "en" else "POI标签匹配"
             l1_conf = "high confidence" if language == "en" else "高置信度"
@@ -943,7 +865,7 @@ def _generate_search_process(
 
     # Step 4: 场所检索
     search_places_explanation = f"""
-        <p>{f'Searching for {keyword_label} within a <span class="highlight-text">2 km</span> radius around the midpoint...' if language == "en" else f'以最佳会面点为圆心，在 <span class="highlight-text">2公里</span> 范围内检索 "{primary_keyword}" 相关场所...'}</p>
+        <p>{f'Searching for {html.escape(keyword_label)} within a <span class="highlight-text">2 km</span> radius around the midpoint...' if language == "en" else f'以最佳会面点为圆心，在 <span class="highlight-text">2公里</span> 范围内检索 "{html.escape(primary_keyword)}" 相关场所...'}</p>
         <div class="search-animation">
             <div class="radar-circle"></div> <div class="radar-circle"></div> <div class="radar-circle"></div>
             <div class="center-point"></div>
@@ -1035,14 +957,14 @@ def _generate_search_process(
             if matched_reqs:
                 for r in matched_reqs[:3]:
                     conf = confidence_map.get(r, "low")
-                    req_badges += f"<span class='ai-conf-badge {conf}'>{translate_requirement_label(r, language)}</span>"
+                    req_badges += f"<span class='ai-conf-badge {html.escape(conf)}'>{html.escape(translate_requirement_label(r, language))}</span>"
 
             medal = ["🥇", "🥈", "🥉"][idx]
             top_places_html += f"""
                 <div class="ai-place-result">
                     <div class="ai-place-rank">{medal}</div>
                     <div class="ai-place-info">
-                        <div class="ai-place-name">{name}</div>
+                        <div class="ai-place-name">{html.escape(name)}</div>
                         <div class="ai-place-score">
                             <span class="ai-total-score">{total_score:.0f}</span><span class="ai-score-max">/100</span>
                         </div>

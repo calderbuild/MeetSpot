@@ -3,18 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ meta_title|safe }}</title>
-    <meta name="description" content="{{ meta_description|safe }}">
-    <meta name="keywords" content="{{ meta_keywords|safe }}">
+    <title>{{ meta_title }}</title>
+    <meta name="description" content="{{ meta_description }}">
+    <meta name="keywords" content="{{ meta_keywords }}">
     <link rel="canonical" href="{{ canonical_url }}">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="{{ meta_title|safe }}">
-    <meta property="og:description" content="{{ meta_description|safe }}">
+    <meta property="og:title" content="{{ meta_title }}">
+    <meta property="og:description" content="{{ meta_description }}">
     <meta property="og:url" content="{{ canonical_url }}">
     <meta property="og:image" content="{{ social_image_url }}">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="{{ meta_title|safe }}">
-    <meta name="twitter:description" content="{{ meta_description|safe }}">
+    <meta name="twitter:title" content="{{ meta_title }}">
+    <meta name="twitter:description" content="{{ meta_description }}">
 
     <!-- MeetSpot Urban Navigator Theme Fonts - Distinctive Typography -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -26,7 +26,11 @@
     <!-- Modern UI Components -->
     <link rel="stylesheet" href="/public/css/components.css">
 
-    {{ schema_script|safe }}{{ analytics_script|safe }}
+    {% if schema_graph %}
+    <script type="application/ld+json">
+{{ {"@context": "https://schema.org", "@graph": schema_graph}|js_string(indent=2) }}
+    </script>
+{% endif %}{{ analytics_script|safe }}
     <style>
         {{ dynamic_style|safe }} /* Inject dynamic theme colors here */
 
@@ -82,7 +86,7 @@
             <h2 class="section-title"><i class='bx bx-map-pin'></i>{{ label('result.section.locations', 'Participant Locations', '地点信息')|safe }}</h2>
             <table class="location-table">
                 <thead><tr><th>{{ label('result.table.index', '#', '序号')|safe }}</th><th>{{ label('result.table.name', 'Location', '地点名称')|safe }}</th><th>{{ label('result.table.address', 'Address', '详细地址')|safe }}</th></tr></thead>
-                <tbody>{{ location_rows_html|safe }}</tbody>
+                <tbody>{% for location in page.locations %}<tr><td>{{ loop.index }}</td><td>{{ location.name }}</td><td>{{ location.formatted_address }}</td></tr>{% endfor %}</tbody>
             </table>
         </div>
         <div class="card glass-card">

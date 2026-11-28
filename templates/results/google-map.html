@@ -44,7 +44,7 @@
                     labelText = BEST_POINT_LABEL;
                 } else if (item.icon === 'location') {
                     color = '#0A4D68';
-                    labelText = item.name.indexOf(': ') !== -1 ? item.name.split(': ')[1] : item.name;
+                    labelText = item.label;
                 } else {
                     color = '#FF6B35';
                 }
@@ -68,7 +68,7 @@
                     }
                 });
                 var info = new google.maps.InfoWindow({
-                    content: '<div style="padding:8px 12px;font-size:14px;font-weight:500;">' + item.name + '</div>'
+                    content: mapTextNode(item.name, 'padding:8px 12px;font-size:14px;font-weight:500;')
                 });
                 marker.addListener('click', function () { info.open(map, marker); });
                 bounds.extend({ lat: lat, lng: lng });
@@ -110,5 +110,6 @@
             animateCafeCards();
         };
 
+{% include 'map-text.js' %}
 {% include 'cards.js' %}
     </script>
