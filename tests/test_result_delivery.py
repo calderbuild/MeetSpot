@@ -50,3 +50,17 @@ def test_recommendation_url_serves_the_ranked_venue(monkeypatch, tmp_path, lang,
     assert page.status_code == 200 and "text/html" in page.headers["content-type"]
     assert "Station Coffee" in page.text and map_script in page.text
     assert "server-fixture" not in page.text
+
+
+def test_transport_advice_renders_model_text_as_text(monkeypatch):
+    import asyncio
+
+    class Model:
+        async def ask(self, **kwargs):
+            return """[{"icon": "bx-walk", "text": "Take the A & B exit <west>."}]"""
+
+    monkeypatch.setattr(recommendation_ai, "_get_llm", Model)
+    tips = asyncio.run(recommendation_ai.generate_transport_tips(
+        [], (1.0, 2.0), ["Station"], "cafe", language="en",
+    ))
+    assert "<i class='bx bx-walk'></i>Take the A &amp; B exit &lt;west&gt;." in tips

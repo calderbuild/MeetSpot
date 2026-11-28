@@ -1,5 +1,6 @@
 """Optional model enhancements for ranking and travel advice."""
 
+from html import escape
 import json
 from typing import Dict, List, Tuple
 
@@ -262,7 +263,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
 
         if not response:
             logger.warning("LLM 返回空响应")
-            return default_transport_tips(keywords)
+            return default_transport_tips(keywords, language=language)
 
         # 非流式调用返回字符串，流式调用返回 Message 对象
         content = response if isinstance(response, str) else response.content
@@ -279,8 +280,8 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         # 生成 HTML
         html_items = []
         for tip in tips[:5]:
-            icon = tip.get("icon", "bx-check")
-            text = tip.get("text", "")
+            icon = escape(str(tip.get("icon", "bx-check")))
+            text = escape(str(tip.get("text", "")))
             html_items.append(f"<li><i class='bx {icon}'></i>{text}</li>")
 
         logger.info(f"LLM 生成了 {len(tips)} 条交通建议")

@@ -4,6 +4,7 @@ import time
 import asyncio
 import gc
 from datetime import date
+from html import escape
 from typing import List
 
 # 并发控制：防止OOM，保证每个请求都能完成
@@ -140,7 +141,10 @@ if not config_available and os.getenv("AMAP_API_KEY"):
                 self, locations, keywords, user_requirements
             ):
                 """生成推荐HTML"""
-                # 简化的HTML模板
+                # 所有文本参数在进入 HTML 时统一转义。
+                locations = [escape(location) for location in locations]
+                keywords = escape(keywords)
+                user_requirements = escape(user_requirements or "")
                 html_content = f"""
 <!DOCTYPE html>
 <html lang="zh-CN">

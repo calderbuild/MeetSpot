@@ -1,5 +1,6 @@
 import asyncio
 from copy import deepcopy
+from html import escape
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -266,7 +267,7 @@ class CafeRecommender(BaseTool):
 
             skipped_notice = ""
             if failed_locations:
-                skipped_text = "、".join(failed_locations)
+                skipped_text = escape("、".join(failed_locations))
                 if language == "en":
                     skipped_notice = (
                         '<div class="fallback-notice"><i class="bx bx-info-circle"></i>'
