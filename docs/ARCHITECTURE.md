@@ -1,6 +1,6 @@
 # MeetSpot 架构与模块所有权
 
-MeetSpot 接收多位参与者的位置、场所偏好和可选通勤预算。规则路径交付推荐摘要及地图结果页，Agent 路径交付推荐与工具执行轨迹。维护者按要改变的业务概念选择入口。完整的 Python 显式依赖图可从仓库根目录运行 `python tools/architecture_graph.py` 生成。
+MeetSpot 接收多位参与者的位置、场所偏好和可选通勤预算。规则路径交付推荐摘要及地图结果页，Agent 路径交付推荐与工具执行轨迹。维护者按要改变的业务概念选择入口。`app/` 和 `api/` 的 Python 显式依赖图可从仓库根目录运行 `python tools/architecture_graph.py` 生成。
 
 ## 一次推荐经过哪些模块
 
@@ -11,7 +11,9 @@ flowchart TD
     HTTP --> Quota["api.quota · 免费额度与 IP 取值"]
     HTTP --> Agent["app.agent · ReAct 与工具"]
     HTTP --> Engine["CafeRecommender.execute · 规则编排"]
-    Agent --> Engine
+    Agent --> Lookup["CafeRecommender · 地理查询接口"]
+    Engine --> Lookup
+    Lookup --> Maps
     Agent --> Ranking["app.ranking · 场所评分"]
     Agent --> AI["app.recommendation_ai · 可选模型增强"]
     Engine --> Geom["app.geography · 坐标、中点、候选与距离"]
@@ -29,7 +31,7 @@ flowchart TD
 
 1. `POST /api/find_meetspot` 读取请求语言、订阅权益和免费额度，再进入进程级信号量。复杂度至少 40 且 Agent 可用时进入 Agent，自动路径限时 25 秒，异常或超时回退规则路径。`/api/find_meetspot_agent` 和旧入口 `/recommend` 分别保有自己的输入或响应契约。
 2. 规则路径优先消费与地址等长的预解析坐标，否则并发地理编码，允许部分地址失败。两点使用球面中点，三个及以上使用经纬度算术平均。Google 路径在有预算时评估九个候选，并可用一批 Routes 矩阵复核前三个。各人的口味数据可触发 Qloo 公平排序。
-3. POI 搜索按关键字并发，按名称和坐标去重。候选不足时沿用类型、类别与半径回退。评分补齐场所的分项分数、理由和距离。Agent 可叠加模型评分，Qloo 分支保留口味排序。
+3. POI 搜索按关键字并发，按名称和坐标去重。没有候选时沿用类型、类别与半径回退。评分补齐场所的分项分数、理由和距离。Agent 可叠加模型评分，Qloo 分支保留口味排序。
 4. 规则路径写出独立 HTML，返回结构化 `html_url` 及本地化摘要。Finder 通过同一服务读取该 URL。自动 Agent 成功时返回 `agent_data`，该分支的 `html_url` 为空。
 
 ## 变更入口与状态所有者
