@@ -23,6 +23,31 @@ MULTIMODAL_MODELS = [
     "claude-3-sonnet-20240229",
     "claude-3-haiku-20240307",
 ]
+GEMINI_OPENAI_HOST = "generativelanguage.googleapis.com"
+
+
+def _is_gemini_endpoint(base_url: Optional[str]) -> bool:
+    return GEMINI_OPENAI_HOST in (base_url or "").lower()
+
+
+def _apply_gemini_compat_params(
+    params: dict, base_url: Optional[str], model: str
+) -> dict:
+    """Apply Gemini 3/4 OpenAI-compatible safeguards without mutating non-Gemini calls."""
+    if not _is_gemini_endpoint(base_url):
+        return params
+    out = dict(params)
+    is_gemini4 = (model or "").startswith("gemini-4")
+    min_tokens = 8192 if is_gemini4 else 4096
+    if "max_tokens" in out and out["max_tokens"] is not None:
+        out["max_tokens"] = max(int(out["max_tokens"]), min_tokens)
+    else:
+        out["max_tokens"] = min_tokens
+    # Gemini 3/4 cannot disable thinking ("none" errors) and forbids mixing extra_body.google.thinking_config
+    effort = out.get("reasoning_effort")
+    if not effort or effort == "none":
+        out["reasoning_effort"] = "low" if is_gemini4 else "minimal"
+    return out
 
 
 class TokenCounter:
@@ -201,6 +226,17 @@ class LLM:
                 )
             else:
                 self.client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
+
+            self.fallback_model = getattr(llm_config, "fallback_model", None)
+            self.fallback_base_url = getattr(llm_config, "fallback_base_url", None)
+            self.fallback_api_key = getattr(llm_config, "fallback_api_key", None)
+            self.fallback_client = (
+                AsyncOpenAI(
+                    api_key=self.fallback_api_key, base_url=self.fallback_base_url
+                )
+                if self.fallback_api_key and self.fallback_base_url and self.fallback_model
+                else None
+            )
 
             self.token_counter = TokenCounter()
 
@@ -395,29 +431,65 @@ class LLM:
                 )
 
             if not stream:
-                # Non-streaming request
-                response = await self.client.chat.completions.create(
-                    **params, stream=False
-                )
-
-                if not response.choices or not response.choices[0].message.content:
-                    raise ValueError("Empty or invalid response from LLM")
+                # Non-streaming request (with optional cross-provider fallback)
+                call_params = _apply_gemini_compat_params(params, self.base_url, self.model)
+                try:
+                    response = await self.client.chat.completions.create(
+                        **call_params, stream=False
+                    )
+                    choice = response.choices[0] if response.choices else None
+                    content = choice.message.content if choice and choice.message else None
+                    if not content:
+                        finish_reason = getattr(choice, "finish_reason", None)
+                        if finish_reason == "length":
+                            raise ValueError(
+                                "Empty response from LLM (truncated: finish_reason=length)"
+                            )
+                        raise ValueError("Empty or invalid response from LLM")
+                except Exception as primary_err:
+                    if not self.fallback_client:
+                        raise
+                    logger.warning(
+                        f"Primary LLM ({self.model}) failed ({type(primary_err).__name__}), "
+                        f"falling back to {self.fallback_model}"
+                    )
+                    fb_params = dict(params)
+                    fb_params["model"] = self.fallback_model
+                    fb_params.pop("reasoning_effort", None)
+                    response = await self.fallback_client.chat.completions.create(
+                        **fb_params, stream=False
+                    )
+                    choice = response.choices[0] if response.choices else None
+                    content = choice.message.content if choice and choice.message else None
+                    if not content:
+                        finish_reason = getattr(choice, "finish_reason", None)
+                        if finish_reason == "length":
+                            raise ValueError(
+                                "Empty response from LLM (truncated: finish_reason=length)"
+                            )
+                        raise ValueError("Empty or invalid response from LLM")
 
                 # Update token counts
-                self.update_token_count(
-                    response.usage.prompt_tokens, response.usage.completion_tokens
-                )
+                if getattr(response, "usage", None):
+                    self.update_token_count(
+                        response.usage.prompt_tokens, response.usage.completion_tokens
+                    )
 
-                return response.choices[0].message.content
+                return content
 
             # Streaming request, For streaming, update estimated token count before making the request
             self.update_token_count(input_tokens)
 
-            response = await self.client.chat.completions.create(**params, stream=True)
+            stream_params = _apply_gemini_compat_params(params, self.base_url, self.model)
+            response = await self.client.chat.completions.create(
+                **stream_params, stream=True
+            )
 
             collected_messages = []
             completion_text = ""
             async for chunk in response:
+                if not chunk.choices:
+                    continue
                 chunk_message = chunk.choices[0].delta.content or ""
                 collected_messages.append(chunk_message)
                 completion_text += chunk_message
@@ -752,9 +824,46 @@ class LLM:
                     temperature if temperature is not None else self.temperature
                 )
 
-            response: ChatCompletion = await self.client.chat.completions.create(
-                **params, stream=False
-            )
+            call_params = _apply_gemini_compat_params(params, self.base_url, self.model)
+            try:
+                response: ChatCompletion = await self.client.chat.completions.create(
+                    **call_params, stream=False
+                )
+                choice = response.choices[0] if response.choices else None
+                msg = choice.message if choice else None
+                if (
+                    msg
+                    and not msg.content
+                    and not getattr(msg, "tool_calls", None)
+                    and getattr(choice, "finish_reason", None) == "length"
+                ):
+                    raise ValueError(
+                        "Empty response from LLM (truncated: finish_reason=length)"
+                    )
+            except Exception as primary_err:
+                if not self.fallback_client:
+                    raise
+                logger.warning(
+                    f"Primary LLM ask_tool ({self.model}) failed ({type(primary_err).__name__}), "
+                    f"falling back to {self.fallback_model}"
+                )
+                fb_params = dict(params)
+                fb_params["model"] = self.fallback_model
+                fb_params.pop("reasoning_effort", None)
+                response = await self.fallback_client.chat.completions.create(
+                    **fb_params, stream=False
+                )
+                choice = response.choices[0] if response.choices else None
+                msg = choice.message if choice else None
+                if (
+                    msg
+                    and not msg.content
+                    and not getattr(msg, "tool_calls", None)
+                    and getattr(choice, "finish_reason", None) == "length"
+                ):
+                    raise ValueError(
+                        "Empty response from LLM (truncated: finish_reason=length)"
+                    )
 
             # Check if response is valid
             if not response.choices or not response.choices[0].message:
@@ -763,9 +872,10 @@ class LLM:
                 return None
 
             # Update token counts
-            self.update_token_count(
-                response.usage.prompt_tokens, response.usage.completion_tokens
-            )
+            if getattr(response, "usage", None):
+                self.update_token_count(
+                    response.usage.prompt_tokens, response.usage.completion_tokens
+                )
 
             return response.choices[0].message
 

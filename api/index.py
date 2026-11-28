@@ -733,13 +733,27 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
                 "mode": "fallback",
             }
 
-        # 获取LLM API配置
-        llm_api_key = os.getenv("LLM_API_KEY", "")
-        llm_api_base = os.getenv("LLM_API_BASE", "https://api.deepseek.com")
-        llm_model = os.getenv("LLM_MODEL", "deepseek-flash")
+        # 获取LLM API配置（配置了 GEMINI_API_KEY 时优先走 Paid Gemini，失败自动回退 DeepSeek/LLM_API_KEY）
+        gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        gemini_model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
+        llm_api_key = os.getenv("LLM_API_KEY", "").strip()
+        llm_api_base = os.getenv("LLM_API_BASE", "https://api.deepseek.com").strip()
+        llm_model = os.getenv("LLM_MODEL", "deepseek-flash").strip()
 
-        if not llm_api_key:
-            print("LLM_API_KEY not configured")
+        providers = []
+        if gemini_api_key:
+            providers.append(
+                (
+                    gemini_api_key,
+                    "https://generativelanguage.googleapis.com/v1beta/openai/",
+                    gemini_model,
+                )
+            )
+        if llm_api_key:
+            providers.append((llm_api_key, llm_api_base, llm_model))
+
+        if not providers:
+            print("LLM_API_KEY / GEMINI_API_KEY not configured")
             return {
                 "success": True,
                 "response": _t("api.chat.configuring", lang),
@@ -748,8 +762,6 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
             }
 
         from openai import AsyncOpenAI
-
-        client = AsyncOpenAI(api_key=llm_api_key, base_url=llm_api_base)
 
         system_prompt = (
             MEETSPOT_SYSTEM_PROMPT_EN if lang == "en" else MEETSPOT_SYSTEM_PROMPT
@@ -762,13 +774,44 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
 
         messages.append({"role": "user", "content": request.message})
 
-        print(f"[AI Chat] calling LLM ({llm_model}), messages: {len(messages)}")
+        ai_response = None
+        last_err = None
+        for idx, (p_key, p_base, p_model) in enumerate(providers):
+            try:
+                client = AsyncOpenAI(api_key=p_key, base_url=p_base)
+                is_gemini = "generativelanguage.googleapis.com" in p_base.lower()
+                is_gemini4 = p_model.startswith("gemini-4")
+                req_kwargs = {
+                    "model": p_model,
+                    "messages": messages,
+                    "max_tokens": (8192 if is_gemini4 else 4096) if is_gemini else 500,
+                    "temperature": 0.7,
+                }
+                if is_gemini:
+                    req_kwargs["reasoning_effort"] = "low" if is_gemini4 else "minimal"
+                print(f"[AI Chat] calling LLM ({p_model}), messages: {len(messages)}")
+                response = await client.chat.completions.create(**req_kwargs)
+                choice = response.choices[0] if response.choices else None
+                content = choice.message.content if choice and choice.message else None
+                if not content:
+                    finish_reason = getattr(choice, "finish_reason", None)
+                    if finish_reason == "length":
+                        raise ValueError(
+                            "Empty response from LLM (truncated: finish_reason=length)"
+                        )
+                    raise ValueError("Empty response from LLM")
+                ai_response = content
+                break
+            except Exception as provider_err:
+                last_err = provider_err
+                if idx + 1 < len(providers):
+                    print(
+                        f"[AI Chat] provider {p_model} failed ({type(provider_err).__name__}), "
+                        f"falling back to {providers[idx + 1][2]}"
+                    )
+                    continue
+                raise last_err
 
-        response = await client.chat.completions.create(
-            model=llm_model, messages=messages, max_tokens=500, temperature=0.7
-        )
-
-        ai_response = response.choices[0].message.content
         processing_time = time.time() - start_time
 
         print(f"[AI Chat] response generated, time: {processing_time:.2f}s")

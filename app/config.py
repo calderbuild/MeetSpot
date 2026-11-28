@@ -27,6 +27,15 @@ class LLMSettings(BaseModel):
     temperature: float = Field(1.0, description="Sampling temperature")
     api_type: str = Field(..., description="Azure, Openai, or Ollama")
     api_version: str = Field(..., description="Azure Openai version if AzureOpenai")
+    fallback_model: Optional[str] = Field(
+        None, description="Optional fallback model name when primary fails"
+    )
+    fallback_base_url: Optional[str] = Field(
+        None, description="Optional fallback API base URL when primary fails"
+    )
+    fallback_api_key: Optional[str] = Field(
+        None, description="Optional fallback API key when primary fails"
+    )
 
 
 class AMapSettings(BaseModel):
@@ -138,19 +147,24 @@ class Config:
         # 从环境变量读取敏感信息
         import os
 
-        openai_api_key = os.getenv("OPENAI_API_KEY", "") or os.getenv("LLM_API_KEY", "")
+        gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        gemini_model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
+        llm_api_key = (
+            os.getenv("LLM_API_KEY", "").strip()
+            or os.getenv("OPENAI_API_KEY", "").strip()
+        )
         amap_api_key = os.getenv("AMAP_API_KEY", "")
         amap_js_api_key = os.getenv("AMAP_JS_API_KEY", "")
         amap_security_js_code = os.getenv("AMAP_SECURITY_JS_CODE", "")
         google_maps_api_key = os.getenv("GOOGLE_MAPS_API_KEY", "")
         # 环境变量优先，其次 config.toml，默认 DeepSeek
         llm_base_url = (
-            os.getenv("LLM_API_BASE", "")
+            os.getenv("LLM_API_BASE", "").strip()
             or base_llm.get("base_url", "")
             or "https://api.deepseek.com"
         )
         llm_model = (
-            os.getenv("LLM_MODEL", "")
+            os.getenv("LLM_MODEL", "").strip()
             or base_llm.get("model", "")
             or "deepseek-flash"
         )
@@ -159,15 +173,37 @@ class Config:
             k: v for k, v in raw_config.get("llm", {}).items() if isinstance(v, dict)
         }
 
+        if gemini_api_key:
+            primary_model = gemini_model
+            primary_base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+            primary_api_key = gemini_api_key
+            has_distinct_fallback = bool(
+                llm_api_key
+                and "generativelanguage.googleapis.com" not in llm_base_url.lower()
+            )
+            fallback_model = llm_model if has_distinct_fallback else None
+            fallback_base_url = llm_base_url if has_distinct_fallback else None
+            fallback_api_key = llm_api_key if has_distinct_fallback else None
+        else:
+            primary_model = llm_model
+            primary_base_url = llm_base_url
+            primary_api_key = llm_api_key
+            fallback_model = None
+            fallback_base_url = None
+            fallback_api_key = None
+
         default_settings = {
-            "model": llm_model,  # 优先使用环境变量
-            "base_url": llm_base_url,  # 优先使用环境变量
-            "api_key": openai_api_key,  # 从环境变量获取
+            "model": primary_model,  # 优先使用环境变量
+            "base_url": primary_base_url,  # 优先使用环境变量
+            "api_key": primary_api_key,  # 从环境变量获取
             "max_tokens": base_llm.get("max_tokens", 4096),
             "max_input_tokens": base_llm.get("max_input_tokens"),
             "temperature": base_llm.get("temperature", 1.0),
             "api_type": base_llm.get("api_type", ""),
             "api_version": base_llm.get("api_version", ""),
+            "fallback_model": fallback_model,
+            "fallback_base_url": fallback_base_url,
+            "fallback_api_key": fallback_api_key,
         }
 
         # 处理高德地图API配置
