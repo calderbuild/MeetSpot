@@ -62,7 +62,7 @@ class GeocodeTool(_RecommendationTool):
         """执行地理编码"""
         try:
             recommender = self.recommender
-            result = await recommender._geocode(address)
+            result = await recommender.geocode(address)
 
             if result:
                 location = result.get("location", "")
@@ -149,7 +149,7 @@ class CalculateCenterTool(_RecommendationTool):
 
             if use_smart_algorithm:
                 # 使用智能中心点算法
-                center, evaluation_details = await self.recommender._calculate_smart_center(
+                center, evaluation_details = await self.recommender.calculate_smart_center(
                     coord_tuples, keywords
                 )
                 logger.info(f"智能中心点算法完成，最优中心: {center}")
@@ -240,7 +240,7 @@ class SearchPOITool(_RecommendationTool):
             recommender = self.recommender
             center = f"{center_lng},{center_lat}"
 
-            places = await recommender._search_pois(
+            places = await recommender.search_pois(
                 location=center,
                 keywords=keywords,
                 radius=radius,

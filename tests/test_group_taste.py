@@ -104,9 +104,9 @@ def _make_recommender(monkeypatch, calls):
             "candidate_count": 30,
         }
 
-    monkeypatch.setattr(recommender, "_geocode", fake_geocode)
+    monkeypatch.setattr(CafeRecommender, "geocode", staticmethod(fake_geocode))
     monkeypatch.setattr(recommender, "_smart_city_inference", fake_city_inference)
-    monkeypatch.setattr(recommender, "_search_pois", fake_search_pois)
+    monkeypatch.setattr(CafeRecommender, "search_pois", staticmethod(fake_search_pois))
     monkeypatch.setattr(result_page.ResultPage, "write", fake_html_page)
     monkeypatch.setattr(rec_module, "resolve_people", fake_resolve)
     monkeypatch.setattr(rec_module, "qloo_group_heat", fake_heat)

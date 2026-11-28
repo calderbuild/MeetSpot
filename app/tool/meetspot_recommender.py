@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -25,6 +26,14 @@ from app.tool.qloo_client import (
 
 # 价格区间 -> Qloo price_level 上限（1-4）；high 不设上限
 PRICE_LEVEL_MAX = {"economy": 1, "mid": 2}
+
+
+def _remember(cache: dict, key: tuple, value: dict | list, limit: int) -> None:
+    if limit <= 0:
+        return
+    if key not in cache and len(cache) >= limit:
+        del cache[next(iter(cache))]
+    cache[key] = deepcopy(value)
 
 
 class CafeRecommender(BaseTool):
@@ -70,8 +79,8 @@ class CafeRecommender(BaseTool):
     map_provider: str = Field(default="amap")
 
     # 缓存请求结果以减少API调用（路演模式：极限压缩防止OOM）
-    geocode_cache: Dict[str, Dict] = Field(default_factory=dict)
-    poi_cache: Dict[str, List] = Field(default_factory=dict)
+    geocode_cache: Dict[tuple, Dict] = Field(default_factory=dict)
+    poi_cache: Dict[tuple, List] = Field(default_factory=dict)
     GEOCODE_CACHE_MAX: int = 30  # 路演模式：减少到30个地址
     POI_CACHE_MAX: int = 15  # 路演模式：减少到15个POI搜索结果
 
@@ -179,7 +188,7 @@ class CafeRecommender(BaseTool):
                         await asyncio.sleep(
                             0.05 * index
                         )  # 50ms递增延迟，比原来的500ms快10倍
-                    return await self._geocode(location)
+                    return await self.geocode(location)
 
                 # 使用 asyncio.gather 并行执行所有地理编码请求
                 geocode_tasks = [
@@ -295,7 +304,7 @@ class CafeRecommender(BaseTool):
                 and self.map_provider == "google"
             ):
                 participant_names = [loc.get("name", "") for loc in location_info]
-                center_point, center_evaluation = await self._calculate_smart_center(
+                center_point, center_evaluation = await self.calculate_smart_center(
                     coordinates,
                     keywords=keywords,
                     commute_budgets=commute_budgets,
@@ -334,7 +343,7 @@ class CafeRecommender(BaseTool):
                 # 创建并发搜索任务
                 async def search_keyword(keyword):
                     logger.info(f"开始搜索场景: '{keyword}'")
-                    places = await self._search_pois(
+                    places = await self.search_pois(
                         f"{center_point[0]},{center_point[1]}",
                         keyword,
                         radius=5000,
@@ -379,7 +388,7 @@ class CafeRecommender(BaseTool):
                 logger.info(f"多场景搜索完成，去重后共 {len(searched_places)} 个结果")
             else:
                 # 单个关键词的传统搜索
-                searched_places = await self._search_pois(
+                searched_places = await self.search_pois(
                     f"{center_point[0]},{center_point[1]}",
                     keywords,
                     radius=5000,
@@ -394,7 +403,7 @@ class CafeRecommender(BaseTool):
                 logger.info(
                     f"使用 keywords '{keywords}' 和 types '{place_type}' 未找到结果，尝试仅使用 keywords 进行搜索。"
                 )
-                searched_places = await self._search_pois(
+                searched_places = await self.search_pois(
                     f"{center_point[0]},{center_point[1]}",
                     keywords,
                     radius=5000,
@@ -408,7 +417,7 @@ class CafeRecommender(BaseTool):
 
                 for fallback_kw in fallback_categories:
                     if fallback_kw != keywords:  # 避免重复搜索
-                        searched_places = await self._search_pois(
+                        searched_places = await self.search_pois(
                             f"{center_point[0]},{center_point[1]}",
                             fallback_kw,
                             radius=5000,
@@ -425,7 +434,7 @@ class CafeRecommender(BaseTool):
             # 如果 Fallback 也失败，扩大搜索半径到不限制（API最大50km）
             if not searched_places:
                 logger.info("Fallback 类别无结果，尝试不限距离搜索")
-                searched_places = await self._search_pois(
+                searched_places = await self.search_pois(
                     f"{center_point[0]},{center_point[1]}",
                     "餐厅",
                     radius=50000,
@@ -751,18 +760,16 @@ class CafeRecommender(BaseTool):
 
         return "\n".join(suggestions)
 
-    async def _geocode(self, address: str) -> Optional[Dict[str, Any]]:
-        if address in self.geocode_cache:
-            return self.geocode_cache[address]
+    async def geocode(self, address: str) -> Optional[Dict[str, Any]]:
+        cache_key = (self.map_provider, address)
+        if cache_key in self.geocode_cache:
+            return deepcopy(self.geocode_cache[cache_key])
 
         # /en/ 国际场景：走 Google Geocoding
         if self.map_provider == "google":
             result = await _google_geocode(address, api_key=self.google_api_key)
             if result:
-                if len(self.geocode_cache) >= self.GEOCODE_CACHE_MAX:
-                    oldest_key = next(iter(self.geocode_cache))
-                    del self.geocode_cache[oldest_key]
-                self.geocode_cache[address] = result
+                _remember(self.geocode_cache, cache_key, result, self.GEOCODE_CACHE_MAX)
                 return result
             logger.warning(f"Google Geocoding 失败，地址: {address}")
             return None
@@ -783,10 +790,7 @@ class CafeRecommender(BaseTool):
         poi_city_hint = ""
         poi_result = await self._geocode_via_poi(address, city_hint=poi_city_hint)
         if poi_result and poi_result.get("location"):
-            if len(self.geocode_cache) >= self.GEOCODE_CACHE_MAX:
-                oldest_key = next(iter(self.geocode_cache))
-                del self.geocode_cache[oldest_key]
-            self.geocode_cache[address] = poi_result
+            _remember(self.geocode_cache, cache_key, poi_result, self.GEOCODE_CACHE_MAX)
             return poi_result
 
         # POI 不可用时回退到 Geocode
@@ -838,10 +842,7 @@ class CafeRecommender(BaseTool):
 
                         result = data["geocodes"][0]
                         # 缓存大小限制：超限时删除最旧的条目
-                        if len(self.geocode_cache) >= self.GEOCODE_CACHE_MAX:
-                            oldest_key = next(iter(self.geocode_cache))
-                            del self.geocode_cache[oldest_key]
-                        self.geocode_cache[address] = result
+                        _remember(self.geocode_cache, cache_key, result, self.GEOCODE_CACHE_MAX)
                         return result
 
             except Exception as e:
@@ -947,7 +948,7 @@ class CafeRecommender(BaseTool):
 
                     # 尝试用主流城市名作为前缀重新解析
                     new_address = f"{main_city}{location}"
-                    new_result = await self._geocode(new_address)
+                    new_result = await self.geocode(new_address)
 
                     if new_result:
                         new_lng, new_lat = new_result["location"].split(",")
@@ -970,7 +971,7 @@ class CafeRecommender(BaseTool):
 
         return updated_results
 
-    async def _calculate_smart_center(
+    async def calculate_smart_center(
         self,
         coordinates: List[Tuple[float, float]],
         keywords: str = "咖啡馆",
@@ -1206,7 +1207,7 @@ class CafeRecommender(BaseTool):
         # 1. POI 密度评分（40分）
         try:
             # 搜索目标场所
-            pois = await self._search_pois(
+            pois = await self.search_pois(
                 location=location_str, keywords=keywords, radius=1500, offset=10
             )
             poi_count = len(pois)
@@ -1222,7 +1223,7 @@ class CafeRecommender(BaseTool):
         # 2. 交通便利性评分（30分）
         try:
             # 搜索地铁站
-            transit_pois = await self._search_pois(
+            transit_pois = await self.search_pois(
                 location=location_str, keywords="地铁站", radius=1000, offset=5
             )
             transit_count = len(transit_pois)
@@ -1234,7 +1235,7 @@ class CafeRecommender(BaseTool):
                 scores["transit"] = 20
             else:
                 # 搜索公交站
-                bus_pois = await self._search_pois(
+                bus_pois = await self.search_pois(
                     location=location_str, keywords="公交站", radius=500, offset=5
                 )
                 scores["transit"] = min(15, len(bus_pois) * 5)
@@ -1274,7 +1275,7 @@ class CafeRecommender(BaseTool):
 
         return total_score, details
 
-    async def _search_pois(
+    async def search_pois(
         self,
         location: str,
         keywords: str,
@@ -1282,9 +1283,9 @@ class CafeRecommender(BaseTool):
         types: str = "",
         offset: int = 20,
     ) -> List[Dict]:
-        cache_key = f"{self.map_provider}_{location}_{keywords}_{radius}_{types}"
+        cache_key = (self.map_provider, location, keywords, radius, types, offset)
         if cache_key in self.poi_cache:
-            return self.poi_cache[cache_key]
+            return deepcopy(self.poi_cache[cache_key])
 
         # /en/ 国际场景：走 Google Places API（结果已归一化为高德 POI 格式）
         if self.map_provider == "google":
@@ -1296,10 +1297,7 @@ class CafeRecommender(BaseTool):
                 offset=offset,
                 api_key=self.google_api_key,
             )
-            if len(self.poi_cache) >= self.POI_CACHE_MAX:
-                oldest_key = next(iter(self.poi_cache))
-                del self.poi_cache[oldest_key]
-            self.poi_cache[cache_key] = pois
+            _remember(self.poi_cache, cache_key, pois, self.POI_CACHE_MAX)
             return pois
 
         url = "https://restapi.amap.com/v3/place/around"
@@ -1330,10 +1328,7 @@ class CafeRecommender(BaseTool):
                     return []
                 pois = data.get("pois", [])
                 # 缓存大小限制：超限时删除最旧的条目
-                if len(self.poi_cache) >= self.POI_CACHE_MAX:
-                    oldest_key = next(iter(self.poi_cache))
-                    del self.poi_cache[oldest_key]
-                self.poi_cache[cache_key] = pois
+                _remember(self.poi_cache, cache_key, pois, self.POI_CACHE_MAX)
                 return pois
 
     # ========== Qloo 多人口味公平 ==========

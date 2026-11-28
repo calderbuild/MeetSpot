@@ -69,8 +69,8 @@ def _make_amap_recommender_with_stubs(monkeypatch):
             "only supports the google provider"
         )
 
-    monkeypatch.setattr(recommender, "_geocode", _fake_geocode)
-    monkeypatch.setattr(recommender, "_search_pois", _fake_search_pois)
+    monkeypatch.setattr(CafeRecommender, "geocode", staticmethod(_fake_geocode))
+    monkeypatch.setattr(CafeRecommender, "search_pois", staticmethod(_fake_search_pois))
     monkeypatch.setattr(
         recommender, "_smart_city_inference", _fake_smart_city_inference
     )
@@ -78,7 +78,7 @@ def _make_amap_recommender_with_stubs(monkeypatch):
     monkeypatch.setattr(
         "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )
-    monkeypatch.setattr(recommender, "_calculate_smart_center", _fail_if_called)
+    monkeypatch.setattr(CafeRecommender, "calculate_smart_center", staticmethod(_fail_if_called))
     return recommender
 
 
@@ -321,7 +321,7 @@ def test_calculate_smart_center_skips_commute_check_without_budgets(monkeypatch)
     monkeypatch.setattr(recommender, "_verify_commute_fairness", _fail_if_called)
 
     coords = [(116.30, 39.90), (116.32, 39.92)]
-    _, details = asyncio.run(recommender._calculate_smart_center(coords))
+    _, details = asyncio.run(recommender.calculate_smart_center(coords))
 
     assert "commute_check" not in details
 
@@ -359,7 +359,7 @@ def test_calculate_smart_center_uses_commute_check_winner(monkeypatch):
 
     coords = [(116.30, 39.90), (116.32, 39.92)]
     center, details = asyncio.run(
-        recommender._calculate_smart_center(coords, commute_budgets=[20, 20])
+        recommender.calculate_smart_center(coords, commute_budgets=[20, 20])
     )
 
     assert center == fake_winner_point

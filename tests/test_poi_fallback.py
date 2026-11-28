@@ -58,8 +58,8 @@ def _make_recommender(monkeypatch, search_results):
     async def _fake_transport_tips(*args, **kwargs):
         return "<li><i class='bx bx-train'></i>测试交通建议</li>"
 
-    monkeypatch.setattr(recommender, "_geocode", _fake_geocode)
-    monkeypatch.setattr(recommender, "_search_pois", _fake_search_pois)
+    monkeypatch.setattr(CafeRecommender, "geocode", staticmethod(_fake_geocode))
+    monkeypatch.setattr(CafeRecommender, "search_pois", staticmethod(_fake_search_pois))
     monkeypatch.setattr(
         recommender, "_smart_city_inference", _fake_smart_city_inference
     )
