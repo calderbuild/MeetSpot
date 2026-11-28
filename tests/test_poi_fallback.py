@@ -1,6 +1,7 @@
 import asyncio
 import math
 
+from app.ranking import rank_places
 from app.geography import geographic_center
 from app.tool.meetspot_recommender import CafeRecommender
 
@@ -147,7 +148,6 @@ def test_center_point_midpoint():
 
 
 def test_rank_places_filters_by_min_rating():
-    recommender = CafeRecommender(api_key="test-key")
     places = [
         {
             "name": "低分店",
@@ -167,7 +167,7 @@ def test_rank_places_filters_by_min_rating():
         },
     ]
 
-    ranked = recommender._rank_places(
+    ranked = rank_places(
         places,
         (116.3105, 39.9925),
         "",
@@ -180,7 +180,6 @@ def test_rank_places_filters_by_min_rating():
 
 
 def test_rank_places_filters_by_price_range():
-    recommender = CafeRecommender(api_key="test-key")
     places = [
         {
             "name": "经济店",
@@ -216,7 +215,7 @@ def test_rank_places_filters_by_price_range():
         },
     ]
 
-    ranked = recommender._rank_places(
+    ranked = rank_places(
         places,
         (116.3115, 39.9935),
         "",

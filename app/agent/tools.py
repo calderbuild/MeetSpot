@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Dict, List
 from app.tool.base import BaseTool, ToolResult
 from app.geography import distance_meters, geographic_center
 from app.logger import logger
+from app.ranking import rank_places
 
 
 if TYPE_CHECKING:
@@ -386,7 +387,7 @@ class GenerateRecommendationTool(_RecommendationTool):
             center_point = (center["lng"], center["lat"])
 
             # 1. 先用规则评分进行初步排序
-            ranked = recommender._rank_places(
+            ranked = rank_places(
                 places=places,
                 center_point=center_point,
                 user_requirements=user_requirements,

@@ -94,8 +94,7 @@ Complexity scoring (`assess_request_complexity` in `api/index.py`): 3 locations 
 ```
 app/tool/meetspot_recommender.py    # Main recommendation engine (CafeRecommender class)
   |- _enhance_address()             # 10 hardcoded aliases with city prefix
-  |- BRAND_FEATURES dict            # 50+ brand profiles with feature scores
-  |- _rank_places()                 # 100-point scoring algorithm
+  |- app.ranking.rank_places()      # 100-point scoring algorithm
   |- _generate_html_content()       # Standalone HTML with Amap JS API
   |- geocode_cache (max 30)         # LRU-style address cache (reduced for free tier)
   |- poi_cache (max 15)             # LRU-style POI cache (reduced for free tier)
@@ -185,7 +184,7 @@ Two-stage distance handling in `meetspot_recommender.py`:
 2. **Post-filter**: `max_distance` parameter in `_rank_places()` (default 100km, in meters)
 
 ### Brand Knowledge Base
-`BRAND_FEATURES` dict in `meetspot_recommender.py` contains 50+ brand profiles (Starbucks, Haidilao, etc.) with feature scores (0.0-1.0) for: quiet, WiFi, business, parking, child-friendly, 24h. Used in requirements matching - brands scoring >=0.7 satisfy the requirement. Place types prefixed with `_` (e.g., `_library`) provide defaults.
+`BRAND_FEATURES` dict in `app/ranking.py` contains 50+ brand profiles (Starbucks, Haidilao, etc.) with feature scores (0.0-1.0) for: quiet, WiFi, business, parking, child-friendly, 24h. Used in requirements matching - brands scoring >=0.7 satisfy the requirement. Place types prefixed with `_` (e.g., `_library`) provide defaults.
 
 ### Adding Address Mappings
 **Preferred**: Edit `data/address_aliases.json` -- maps abbreviations to full names (e.g., "北大" -> "北京大学"). This file has `university_aliases` and `landmark_aliases` sections.
