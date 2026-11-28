@@ -54,3 +54,21 @@ def test_shipped_css_matches_design_tokens(tmp_path):
     generated = tmp_path / "design-tokens.css"
     generate_design_tokens_css(str(generated))
     assert generated.read_bytes() == (ROOT / "static/css/design-tokens.css").read_bytes()
+
+
+def test_map_clients_load_without_the_recommendation_engine():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+from app.tool import google_maps_client, qloo_client
+assert 'app.tool.meetspot_recommender' not in sys.modules
+from app.tool import CafeRecommender
+from app.tool.meetspot_recommender import CafeRecommender as implementation
+assert CafeRecommender is implementation
+"""],
+        cwd=ROOT,
+        check=True,
+    )
