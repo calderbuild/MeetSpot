@@ -74,7 +74,7 @@ otherwise                             → Rule+LLM mode
 5-Step Pipeline: Geocode → Center Calc → POI Search → Ranking → HTML Gen
 ```
 
-Complexity scoring (`assess_request_complexity` in `api/index.py`): 3 locations +15 / 4+ +30; 2 venue keywords +12 / 3+ +25; 2 matched requirements +15 / 3+ +25 (or +20 for a >50-char free-text requirement); +5 each for min_rating / max_distance < 10km / price_range. Agent threshold: 40.
+Complexity scoring (`assess_request_complexity` in `api/recommendations.py`): 3 locations +15 / 4+ +30; 2 venue keywords +12 / 3+ +25; 2 matched requirements +15 / 3+ +25 (or +20 for a >50-char free-text requirement); +5 each for min_rating / max_distance < 10km / price_range. Agent threshold: 40.
 
 ### Entry Points
 - `web_server.py` - Main entry, auto-detects production vs development
@@ -91,19 +91,7 @@ Complexity scoring (`assess_request_complexity` in `api/index.py`): 3 locations 
 
 ### Core Components
 
-```
-app/tool/meetspot_recommender.py    # Main recommendation engine (CafeRecommender class)
-  |- _enhance_address()             # 10 hardcoded aliases with city prefix
-  |- app.ranking.rank_places()      # 100-point scoring algorithm
-  |- _generate_html_content()       # Standalone HTML with Amap JS API
-  |- geocode_cache (max 30)         # LRU-style address cache (reduced for free tier)
-  |- poi_cache (max 15)             # LRU-style POI cache (reduced for free tier)
-
-data/address_aliases.json           # 47 university + 5 landmark abbreviation mappings
-app/design_tokens.py                # WCAG AA color palette, CSS generation
-api/routers/seo_pages.py            # SEO landing pages + /compare page
-api/services/seo_content.py         # SEOContentGenerator: meta tags, JSON-LD schema, city page snippets
-```
+[Architecture and module ownership](docs/ARCHITECTURE.md) maps each business concept to its source, consumers and state lifetime. To print the explicit module dependencies, run `python tools/architecture_graph.py`.
 
 ### Frontend Address Input
 
@@ -111,7 +99,7 @@ api/services/seo_content.py         # SEOContentGenerator: meta tags, JSON-LD sc
 
 ### AI Chat
 
-`/api/ai_chat` (POST) — bilingual conversational interface. Accepts `message`, `lang` (`zh`/`en`), and `conversation_history`. Uses the configured OpenAI-compatible LLM backend (DeepSeek by default). System prompts: `MEETSPOT_SYSTEM_PROMPT` (zh) and `MEETSPOT_SYSTEM_PROMPT_EN` (en) defined in `api/index.py`.
+`/api/ai_chat` (POST) — bilingual conversational interface. Accepts `message`, `lang` (`zh`/`en`), and `conversation_history`. Uses the configured OpenAI-compatible LLM backend (DeepSeek by default). System prompts: `MEETSPOT_SYSTEM_PROMPT` (zh) and `MEETSPOT_SYSTEM_PROMPT_EN` (en) defined in `api/routers/chat.py`.
 
 `/api/ai_chat/preset_questions` (GET) — returns language-specific suggested questions for the chat UI.
 
@@ -147,11 +135,11 @@ Both `locales/zh.json` and `locales/en.json` are complete and in sync. To add a 
 | 路径 | provider | 客户端 | 前端 |
 |------|---------|--------|------|
 | `/` (默认) / `/en/*` | google | `app/tool/google_maps_client.py` (Places API New v1) | Google Maps JS API + `places.Autocomplete` |
-| `/zh/*` 或 cookie/Header zh | amap | 内联高德 REST 调用 | 高德 JS API + `AMap.AutoComplete` |
+| `/zh/*` 或 cookie/Header zh | amap | `app/tool/amap_client.py` | 高德 JS API + `AMap.AutoComplete` |
 
-切换点：`execute()` 入口设置 `self.map_provider`；`_geocode` 和 `_search_pois` 内部按字段分发；`_generate_html_content` 中 `map_script_block` 变量在 `if self.map_provider == "google"` 分支构造对应 JS 模板。Google client 输出严格归一化为高德 POI 格式（`location="lng,lat"` 字符串、`biz_ext.rating` 字符串），让 `_rank_places` 逻辑无需感知 provider 差异。
+规则路径在 `CafeRecommender.execute()` 根据语言和 Google 配置选择地图。`geocode()` 与 `search_pois()` 使用对应的适配器。结果页读取 `templates/results/` 下的地图模板。Google 场所转换到共同的 POI 字段，再传给 `app.ranking.rank_places`。
 
-**Key 配置**：`AMAP_API_KEY` + `GOOGLE_MAPS_API_KEY` 环境变量，仅有高德时只走国内路径（向后兼容）。前端通过 `/api/config/amap` 和 `/api/config/google_maps` 获取 key。
+高德前端使用 `AMAP_JS_API_KEY`，服务端使用 `AMAP_API_KEY`。前端配置的两个 HTTP 入口为 `/api/config/amap` 与 `/api/config/google_maps`。
 
 ### Concurrency & Memory Budget
 
@@ -171,7 +159,7 @@ API routers:
 ## Key Patterns
 
 ### Ranking Algorithm
-Edit `_rank_places()` in `meetspot_recommender.py`:
+Edit `rank_places()` in `app/ranking.py`:
 - Base: 30 points (rating x 6)
 - Popularity: 20 points (log-scaled reviews)
 - Distance: 25 points (500m = full score, decays)
@@ -180,16 +168,14 @@ Edit `_rank_places()` in `meetspot_recommender.py`:
 
 ### Distance Filtering
 Two-stage distance handling in `meetspot_recommender.py`:
-1. **POI Search**: Amap API `radius` parameter (hardcoded 5000m, fallback to 50000m) in `_search_pois()` calls
-2. **Post-filter**: `max_distance` parameter in `_rank_places()` (default 100km, in meters)
+1. **POI Search**: Amap API `radius` parameter (hardcoded 5000m, fallback to 50000m) in `search_pois()` calls
+2. **Post-filter**: `max_distance` parameter in `app.ranking.rank_places()` (default 100km, in meters)
 
 ### Brand Knowledge Base
 `BRAND_FEATURES` dict in `app/ranking.py` contains 50+ brand profiles (Starbucks, Haidilao, etc.) with feature scores (0.0-1.0) for: quiet, WiFi, business, parking, child-friendly, 24h. Used in requirements matching - brands scoring >=0.7 satisfy the requirement. Place types prefixed with `_` (e.g., `_library`) provide defaults.
 
 ### Adding Address Mappings
-**Preferred**: Edit `data/address_aliases.json` -- maps abbreviations to full names (e.g., "北大" -> "北京大学"). This file has `university_aliases` and `landmark_aliases` sections.
-
-**For cross-city ambiguity**: Add to the `alias_to_fullname` dict inside `_enhance_address()` in `meetspot_recommender.py` with full city prefix (e.g., "华工" -> "广东省广州市华南理工大学"). These hardcoded aliases include city/district for geocoding precision.
+Runtime geocoding uses the city-qualified names in `CafeRecommender._enhance_address()`. The historical `data/address_aliases.json` catalog is retained for reference. Changing a runtime alias needs a cross-city geocoding fixture.
 
 ### Adding Venue Themes
 Update `DesignTokens.VENUE_THEMES` for shared icons and Chinese labels. Result-page icon colors and English labels live in `app/venue_display.py`.
@@ -233,7 +219,7 @@ Each postmortem YAML contains triggers (file patterns, function names, regex, ke
 | SSR 页面 env var 读取为空 | 勿用 `templates.env.globals["key"] = os.getenv(...)`（模块导入时求值）；改用 `TemplateResponse` context 字典在每次请求时动态传入（见 `_common_context()` in `api/routers/seo_pages.py`） |
 | Render OOM (512MB) | Heavy deps removed (jieba/tiktoken); caches reduced (30/15 limits); Agent mode limited to complex requests. If OOM recurs, check `pip list` for new heavy imports |
 | asyncpg + pgbouncer errors | `app/db/database.py` disables prepared statement cache and uses dynamic statement names. If adding raw SQL, avoid named prepared statements |
-| `meetspot_finder.html` 缺全局功能 | 独立静态页不继承 `base.html`，新增全局功能（GA4、schema、trackEvent）需单独在该文件处理 |
+| `meetspot_finder.html` 缺全局功能 | 独立静态页不继承 `base.html`，修改共享事件分发从 `public/js/analytics.js` 开始，新增页面级结构化数据检查两个入口 |
 | flake8 E999 f-string 反斜杠 | Python 3.11 不允许 f-string 表达式含反斜杠（`\"`），需先提取为变量再插值 |
 | `git push` 被 postmortem CI 自动 commit reject | push 前先 `git pull --rebase origin main` |
 

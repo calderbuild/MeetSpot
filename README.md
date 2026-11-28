@@ -151,7 +151,7 @@ The Agent autonomously decides which processing mode to use:
 - **Score < 40**: Rule Mode (deterministic rules, faster)
 - **Score >= 40**: Agent Mode (LLM reasoning, semantic understanding). If the agent times out or errors, the request falls back to Rule Mode.
 
-The scoring lives in `assess_request_complexity` in `api/index.py`.
+The scoring lives in `assess_request_complexity` in `api/recommendations.py`.
 
 ### Agent Mode Scoring
 
