@@ -1,17 +1,12 @@
 """支付相关 SQLAlchemy 模型与 Pydantic 模式。"""
 
-import uuid
 from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field
 from sqlalchemy import Column, DateTime, Integer, String, Text, func
 
-from app.db.database import Base
-
-
-def _generate_uuid() -> str:
-    return str(uuid.uuid4())
+from app.db.base import Base, generate_uuid
 
 
 # ============ SQLAlchemy 模型 ============
@@ -22,7 +17,7 @@ class PaymentOrder(Base):
 
     __tablename__ = "payment_orders"
 
-    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    id = Column(String(36), primary_key=True, default=generate_uuid)
     user_identifier = Column(String(128), nullable=False, index=True)  # IP 或 user_id
     amount_cents = Column(Integer, nullable=False)  # 金额（分）
     credits = Column(Integer, nullable=False)  # 购买的 credits 数
@@ -51,7 +46,7 @@ class CreditTransaction(Base):
 
     __tablename__ = "credit_transactions"
 
-    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    id = Column(String(36), primary_key=True, default=generate_uuid)
     user_identifier = Column(String(128), nullable=False, index=True)
     amount = Column(Integer, nullable=False)  # 正数=充值，负数=消费
     order_id = Column(String(36), nullable=True)  # 关联订单（充值时非空）
@@ -64,7 +59,7 @@ class FreeUsageLog(Base):
 
     __tablename__ = "free_usage_logs"
 
-    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    id = Column(String(36), primary_key=True, default=generate_uuid)
     ip_address = Column(String(45), nullable=False, index=True)  # IPv4/IPv6
     used_at = Column(DateTime(timezone=True), server_default=func.now())
 

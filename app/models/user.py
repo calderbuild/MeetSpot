@@ -1,23 +1,18 @@
 """用户相关SQLAlchemy模型与Pydantic模式。"""
 
-import uuid
 from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field
 from sqlalchemy import Column, DateTime, String, func
 
-from app.db.database import Base
-
-
-def _generate_uuid() -> str:
-    return str(uuid.uuid4())
+from app.db.base import Base, generate_uuid
 
 
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    id = Column(String(36), primary_key=True, default=generate_uuid)
     phone = Column(String(20), unique=True, nullable=False)
     nickname = Column(String(50), nullable=False)
     avatar_url = Column(String(255), default="")

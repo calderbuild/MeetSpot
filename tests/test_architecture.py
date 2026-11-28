@@ -22,3 +22,27 @@ def test_application_has_no_http_package_dependency():
             if any(name.split(".")[0] == "api" for name in names):
                 violations.append(f"{path.relative_to(ROOT)}:{node.lineno}")
     assert not violations, violations
+
+
+def test_models_register_without_opening_the_database():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+from app.models import Base
+from sqlalchemy import create_engine, inspect
+
+assert 'app.db.database' not in sys.modules
+engine = create_engine('sqlite://')
+Base.metadata.create_all(engine)
+assert set(inspect(engine).get_table_names()) == {
+    'users', 'venue_votes', 'chat_messages', 'gathering_rooms',
+    'room_participants', 'payment_orders', 'credit_balances',
+    'credit_transactions', 'free_usage_logs',
+}
+"""],
+        cwd=ROOT,
+        check=True,
+    )

@@ -1,23 +1,18 @@
 """聚会房间相关的ORM与Pydantic模型。"""
 
-import uuid
 from datetime import datetime
 from typing import Optional, Tuple
 
 from pydantic import BaseModel, Field
 from sqlalchemy import Column, DateTime, Float, ForeignKey, String, Text, UniqueConstraint, func
 
-from app.db.database import Base
-
-
-def _generate_uuid() -> str:
-    return str(uuid.uuid4())
+from app.db.base import Base, generate_uuid
 
 
 class GatheringRoom(Base):
     __tablename__ = "gathering_rooms"
 
-    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    id = Column(String(36), primary_key=True, default=generate_uuid)
     name = Column(String(100), nullable=False)
     description = Column(Text, default="")
     host_user_id = Column(String(36), ForeignKey("users.id"), nullable=False)
@@ -32,7 +27,7 @@ class RoomParticipant(Base):
     __tablename__ = "room_participants"
     __table_args__ = (UniqueConstraint("room_id", "user_id", name="uq_room_user"),)
 
-    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    id = Column(String(36), primary_key=True, default=generate_uuid)
     room_id = Column(String(36), ForeignKey("gathering_rooms.id"), nullable=False)
     user_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     location_name = Column(String(200))
