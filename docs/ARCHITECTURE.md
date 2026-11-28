@@ -44,7 +44,7 @@ flowchart TD
 | Agent 和对话 | `app/agent/meetspot_agent.py` 编排，`app/agent/tools.py` 注册四个基础工具和按条件启用的群体口味工具。`api/routers/chat.py` 拥有对话提示与响应 | 轨迹和工具状态归单个 Agent。`app/llm.py` 拥有模型客户端、参数能力与重试，`app/recommendation_ai.py` 拥有可选重排和交通建议 |
 | 配置与公开设置 | `app/config.py` 解析 TOML、环境变量和模型优先级；`app/map_config.py` 选择可下发的高德 JS 配置 | 配置了 Gemini 时可优先使用它，兼容 DeepSeek。后端高德 Web key 和浏览器 JS key 分开；Finder 和生成页共用浏览器配置规则 |
 | 内容、城市和翻译 | `app/seo_content.py` 生成元数据、结构化内容、分享图；`app/cities.py` 读取 `data/cities.json`；`app/i18n.py` 读取 `locales/` | 城市和翻译在进程内缓存。SEO 可初始化缺失目录数据并报告坏 JSON，结果页可在目录缺失或损坏时回退到请求城市 |
-| 呈现与样式 | `app/result_page.py` 的 `ResultPage`、`templates/results/`、`app/venue_display.py`；`app/design_tokens.py` 生成 `static/css/design-tokens.css` | 模板随包部署，生成页内嵌结果样式与脚本。场所中文名称和共用图标归设计令牌，结果页自有图标颜色和双语文案 |
+| 呈现与样式 | `app/result_page.py` 的 `ResultPage`、`templates/results/`、`app/venue_display.py`；`app/design_tokens.py` 生成 `static/css/design-tokens.css` | 模板随包部署，生成页内嵌结果样式与脚本。`app/result_files.py` 原子发布到静态目录。场所中文名称和共用图标归设计令牌，结果页自有图标颜色和双语文案 |
 | 浏览器和桌面 | `public/meetspot_finder.html`、SSR 的 `templates/base.html`、`public/js/analytics.js`、`desktop/main.js` 与 `desktop/preload.js` | Finder 和 SSR 共用埋点分发。Electron 使用网页和独立的系统桥接及 npm 锁文件 |
 | 账户、认证、支付与配额 | `app/auth/` 管理短信及 JWT；`app/payment/` 管理签名和订阅权益；`api/quota.py` 管理免费上限与 IP 选择；`app/db/payment_crud.py` 管理账务写入 | 账户、订单、额度与使用记录归数据库。准入前查额度，推荐成功后按既有规则计数。身份、事务和信任边界变更需单独人工审核 |
 | 数据模型及连接 | `app/db/base.py` 提供声明基类和 UUID，`app/models/` 注册表；`app/db/database.py` 拥有引擎、会话和初始化 | 模型可离线注册，数据库连接由基础设施创建。支持 SQLite 与 PostgreSQL |
@@ -55,7 +55,7 @@ flowchart TD
 改规则分数时从 `rank_places` 和评分测试开始；改页面排版从结果模板开始；改请求字段先检查请求模型、Finder 与两个推荐入口；改第三方响应解析从对应适配器开始。数据库表、文件 URL、公开 HTTP 和前端事件都是跨模块契约。
 
 ```sh
-python -m pytest tests/ -q
+python -m pytest tests/ -q --cov=app --cov-fail-under=80
 ruff check .
 flake8 . --select=E9,F63,F7,F82
 python tools/architecture_graph.py
