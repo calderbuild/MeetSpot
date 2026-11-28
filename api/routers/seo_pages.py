@@ -11,7 +11,7 @@ from fastapi.templating import Jinja2Templates
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from app.seo_content import BASE_URL, seo_content_generator as seo_generator
+from app.seo_content import BASE_URL, SOCIAL_IMAGE_URL, seo_content_generator as seo_generator
 from app.cities import load_cities
 from app.i18n import get_translations
 
@@ -25,7 +25,7 @@ def _common_context(request: Request, lang: str = "zh") -> dict:
     t = get_translations(lang)
     return {
         "request": request,
-        "site_url": BASE_URL,
+        "social_image_url": SOCIAL_IMAGE_URL,
         "baidu_tongji_id": os.getenv("BAIDU_TONGJI_ID", ""),
         "ga4_measurement_id": os.getenv("GA4_MEASUREMENT_ID", ""),
         "t": t,

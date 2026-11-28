@@ -47,3 +47,20 @@ def test_404_is_html_for_browsers_and_json_for_api():
     assert page.status_code == 404 and "text/html" in page.headers["content-type"]
     api = client.get("/api/no-such-endpoint", headers=HTML)
     assert api.status_code == 404 and api.json() == {"detail": "Not Found"}
+
+
+def test_social_preview_image_is_served_for_home_and_result_pages(monkeypatch):
+    import asyncio
+    from urllib.parse import urlsplit
+    from app.result_page import ResultPage
+
+    async def tips(*args, **kwargs):
+        return ""
+
+    monkeypatch.setattr("app.recommendation_ai.generate_transport_tips", tips)
+    result = asyncio.run(ResultPage([], [], (0, 0), "", "coffee").render())
+    for page in (result, client.get("/en/").text):
+        url = re.search(r'property="og:image"\s+content="([^"]+)"', page).group(1)
+        response = client.get(urlsplit(url).path)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/jpeg"

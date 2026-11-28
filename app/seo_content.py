@@ -10,6 +10,7 @@ from typing import Dict
 
 
 BASE_URL = "https://meetspot-irq2.onrender.com"
+SOCIAL_IMAGE_URL = f"{BASE_URL}/static/images/og-image.jpg"
 
 
 class SEOContentGenerator:

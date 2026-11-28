@@ -23,7 +23,7 @@ from app.i18n import get_translations
 from app.geography import distance_meters
 from app.logger import logger
 from app.map_config import amap_browser_config
-from app.seo_content import BASE_URL, seo_content_generator
+from app.seo_content import BASE_URL, SOCIAL_IMAGE_URL, seo_content_generator
 from app.tool.qloo_client import pct_to_rank
 from app.venue_display import (
     get_display_config, get_primary_keyword, normalize_language, result_text,
@@ -576,7 +576,7 @@ class ResultPage:
             page=self, language=language, lang_attr=lang_attr,
             labels=get_translations(language), cfg=cfg, year=datetime.now().year,
             keyword_label=translate_keyword_label, primary_keyword=primary_keyword,
-            BASE_URL=BASE_URL, canonical_url=canonical_url,
+            social_image_url=SOCIAL_IMAGE_URL, canonical_url=canonical_url,
             meta_title=meta_title, meta_description=meta_description, meta_keywords=meta_keywords,
             schema_script=schema_script, analytics_script=analytics_script, dynamic_style=dynamic_style,
             search_process_html=search_process_html, location_rows_html=location_rows_html,
