@@ -2,7 +2,6 @@ import sys
 import os
 import time
 import asyncio
-import re
 import gc
 from datetime import date
 from typing import List, Optional
@@ -117,6 +116,7 @@ if not config_available and os.getenv("AMAP_API_KEY"):
         # 创建最小化推荐器
         import asyncio
         import hashlib
+        from types import SimpleNamespace
         import time
         from datetime import datetime
 
@@ -149,16 +149,13 @@ if not config_available and os.getenv("AMAP_API_KEY"):
                         f.write(result_html)
 
                     # 返回结果对象
-                    class Result:
-                        def __init__(self, output):
-                            self.output = output
-
-                    return Result(
-                        f"生成的推荐页面：{html_path}\nHTML页面: {html_filename}"
+                    return SimpleNamespace(
+                        output=f"生成的推荐页面：{html_path}\nHTML页面: {html_filename}",
+                        html_url=f"/{html_path}",
                     )
 
                 except Exception as e:
-                    return Result(f"推荐失败: {str(e)}")
+                    return SimpleNamespace(output=f"推荐失败: {str(e)}", html_url=None)
 
             async def _generate_recommendations(
                 self, locations, keywords, user_requirements
@@ -1096,44 +1093,8 @@ async def _process_meetspot_request(
             processing_time = time.time() - start_time
             print(f"⏱️  推荐完成，耗时: {processing_time:.2f}秒")
 
-            # 解析工具输出，提取HTML文件路径
             output_text = result.output
-            html_url = None
-
-            print(f"📄 工具输出预览: {output_text[:200]}...")
-
-            # 从输出中提取HTML文件路径 - 修复的正则表达式
-            html_match = re.search(r"HTML页面:\s*([^\s\n]+\.html)", output_text)
-            if html_match:
-                html_filename = html_match.group(1)
-                print(f"🔍 找到HTML文件名: {html_filename}")
-                html_url = f"/workspace/js_src/{html_filename}"
-                print(f"🌐 转换为URL: {html_url}")
-            else:
-                print("❌ 未找到'HTML页面:'模式，尝试其他模式...")
-                # 尝试匹配生成的推荐页面格式
-                html_match2 = re.search(
-                    r"生成的推荐页面：\s*([^\s\n]+\.html)", output_text
-                )
-                if html_match2:
-                    html_path = html_match2.group(1)
-                    if html_path.startswith("workspace/"):
-                        html_url = f"/{html_path}"
-                    else:
-                        html_url = f"/workspace/{html_path}"
-                    print(f"🔍 备用匹配1找到: {html_url}")
-                else:
-                    # 尝试匹配任何place_recommendation格式的文件名
-                    html_match3 = re.search(
-                        r"(place_recommendation_\d{14}_[a-f0-9]+\.html)", output_text
-                    )
-                    if html_match3:
-                        html_filename = html_match3.group(1)
-                        html_url = f"/workspace/js_src/{html_filename}"
-                        print(f"🔍 备用匹配2找到: {html_url}")
-                    else:
-                        print("❌ 所有匹配模式都失败了")
-                        html_url = None
+            html_url = result.html_url
 
             # 返回前端期望的格式（包含模式信息）
             response_data = {

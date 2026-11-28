@@ -36,6 +36,10 @@ def _remember(cache: dict, key: tuple, value: dict | list, limit: int) -> None:
     cache[key] = deepcopy(value)
 
 
+class RecommendationResult(ToolResult):
+    html_url: Optional[str] = None
+
+
 class CafeRecommender(BaseTool):
     """场所推荐工具，基于多个地点计算最佳会面位置并推荐周边场所"""
 
@@ -101,7 +105,7 @@ class CafeRecommender(BaseTool):
         ] = None,  # 每人最大可接受通勤分钟数
         transport_mode: str = "TRANSIT",  # Routes API travelMode，仅 Google 路径下生效
         tastes: Optional[List[str]] = None,  # 每人口味文本，与 locations 平行；仅 Google 路径生效
-    ) -> ToolResult:
+    ) -> RecommendationResult:
         language = normalize_language(language)
         # 根据语言切换地图 provider：英文走 Google Maps，中文走高德
         # 仅当 GOOGLE_MAPS_API_KEY 已配置时才启用 Google 路径，否则降级到高德保持向后兼容
@@ -144,7 +148,7 @@ class CafeRecommender(BaseTool):
             logger.error(
                 "高德地图API密钥未配置。请在config.toml中设置 amap.api_key 或设置环境变量 AMAP_API_KEY。"
             )
-            return ToolResult(output="推荐失败: 高德地图API密钥未配置。")
+            return RecommendationResult(output="推荐失败: 高德地图API密钥未配置。")
 
         try:
             coordinates = []
@@ -279,7 +283,7 @@ class CafeRecommender(BaseTool):
                 error_msg += (
                     "\n⚠️ 若地址与网络均正常，请检查高德 API 配额是否耗尽或被限流。\n"
                 )
-                return ToolResult(output=error_msg)
+                return RecommendationResult(output=error_msg)
 
             # 默认走既有的纯几何中点（快、无额外 API 调用，行为与之前完全一致）；
             # 仅当调用方提供了至少一个参与者的通勤预算、且当前是 Google 路径时，才切到
@@ -452,7 +456,7 @@ class CafeRecommender(BaseTool):
                 error_msg += f"搜索中心点：({center_lng:.4f}, {center_lat:.4f})\n"
                 error_msg += "该区域可能较为偏远，建议选择更靠近市中心的地点。\n"
                 error_msg += "若地址与网络均正常，请检查高德 API 配额是否耗尽或被限流。"
-                return ToolResult(output=error_msg)
+                return RecommendationResult(output=error_msg)
 
             recommended_places = rank_places(
                 searched_places,
@@ -519,14 +523,14 @@ class CafeRecommender(BaseTool):
                 skipped_locations=failed_locations,
                 language=language,
             )
-            return ToolResult(output=result_text)
+            return RecommendationResult(output=result_text, html_url=f"/{html_path}")
 
         except amap_client.AMapRequestError as exc:
             logger.error(str(exc))
-            return ToolResult(output=f"推荐失败: {exc}")
+            return RecommendationResult(output=f"推荐失败: {exc}")
         except Exception as e:
             logger.exception(f"场所推荐过程中发生错误: {str(e)}")
-            return ToolResult(output=f"推荐失败: {str(e)}")
+            return RecommendationResult(output=f"推荐失败: {str(e)}")
 
     def _enhance_address(self, address: str) -> str:
         """对输入地址做轻量增强，减少歧义。
