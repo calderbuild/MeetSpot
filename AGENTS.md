@@ -31,4 +31,4 @@
 
 ## Configuration & Architecture Notes
 - Keep `config/config.toml.example` updated when introducing new settings, and never hardcode API keys—read them via `app.config`.
-- Run `python tools/validate_colors.py` after changing `app/design_tokens.py` to get a WCAG contrast report (it reports, it does not fail the build).
+- Regenerate the tracked stylesheet with `python -c "from app.design_tokens import generate_design_tokens_css; generate_design_tokens_css()"` after editing design tokens. Run `python tools/validate_colors.py` after changing `app/design_tokens.py` to get a WCAG contrast report (it reports, it does not fail the build).

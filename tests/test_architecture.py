@@ -46,3 +46,11 @@ assert set(inspect(engine).get_table_names()) == {
         cwd=ROOT,
         check=True,
     )
+
+
+def test_shipped_css_matches_design_tokens(tmp_path):
+    from app.design_tokens import generate_design_tokens_css
+
+    generated = tmp_path / "design-tokens.css"
+    generate_design_tokens_css(str(generated))
+    assert generated.read_bytes() == (ROOT / "static/css/design-tokens.css").read_bytes()
