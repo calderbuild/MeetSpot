@@ -158,3 +158,17 @@ def test_amap_result_embeds_only_the_browser_key(monkeypatch):
     ).render())
     assert 'key: "browser-fixture"' in page
     assert "server-fixture" not in page
+
+
+def test_google_map_includes_heat_cells_and_english_labels(monkeypatch):
+    _stub_transport_tips(monkeypatch)
+    page = result_page.ResultPage(
+        _sample_locations(), _sample_places(), (116.318, 39.9975), "", "restaurant",
+        language="en", map_provider="google", google_api_key="browser-fixture",
+        heat_cells=[{"lat": 39.99, "lng": 116.31, "heat": 0.75}],
+    )
+    rendered = asyncio.run(page.render())
+    assert 'GOOGLE_MAPS_API_KEY = "browser-fixture"' in rendered
+    assert 'var HEAT_CELLS = [{"lat": 39.99, "lng": 116.31, "heat": 0.75}]' in rendered
+    assert "Shared taste (Qloo)" in rendered
+    assert "AMapLoader.load" not in rendered
