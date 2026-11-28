@@ -9,8 +9,6 @@
 """
 import argparse
 import asyncio
-import json
-import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -21,6 +19,8 @@ import yaml
 
 # 添加项目根目录到 Python 路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from tools.postmortem_content import extract_from_commit, parse_llm_response  # noqa: E402
 
 POSTMORTEM_DIR = Path(__file__).parent.parent / "postmortem"
 
@@ -86,74 +86,6 @@ def get_next_pm_id(output_dir: Path) -> str:
     return f"PM-{year}-{max_num + 1:03d}"
 
 
-def parse_llm_response(response: str) -> Dict:
-    """解析 LLM 响应"""
-    # 尝试直接解析
-    try:
-        return json.loads(response)
-    except json.JSONDecodeError:
-        pass
-
-    # 去除 markdown 代码块
-    cleaned = re.sub(r"^```(?:json)?\s*", "", response, flags=re.MULTILINE)
-    cleaned = re.sub(r"\s*```$", "", cleaned, flags=re.MULTILINE)
-    cleaned = cleaned.strip()
-
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        pass
-
-    # 尝试提取 JSON 对象
-    match = re.search(r"\{[\s\S]*\}", cleaned)
-    if match:
-        try:
-            return json.loads(match.group())
-        except json.JSONDecodeError:
-            pass
-
-    return {"title": "Parse failed", "severity": "low", "tags": ["parse-error"]}
-
-
-def extract_from_commit(info: Dict) -> Dict:
-    """从 commit 消息直接提取（无 LLM fallback）"""
-    subject = info.get("subject", "")
-    body = info.get("body", "")
-    files = info.get("files", [])
-    diff = info.get("diff", "")
-
-    # 从 scope 提取 tags
-    scope_match = re.search(r"fix\((\w+)\)", subject, re.IGNORECASE)
-    tags = [scope_match.group(1)] if scope_match else []
-
-    # 清理标题
-    title = subject
-    title = re.sub(r"^fix(\([^)]+\))?:\s*", "", title, flags=re.IGNORECASE)
-
-    # 提取函数名
-    func_matches = re.findall(r"def\s+(\w+)\s*\(", diff)
-    functions = list(set(func_matches))[:5]
-
-    return {
-        "title": title[:50] if title else "Fix commit",
-        "description": body[:300] if body else subject,
-        "root_cause": "See commit body for details",
-        "severity": "medium",
-        "triggers": {
-            "files": files[:5],
-            "functions": functions,
-            "patterns": [],
-            "keywords": tags or ["general"],
-        },
-        "fix_pattern": {
-            "approach": title,
-            "key_changes": [title],
-        },
-        "verification": ["Review related code changes"],
-        "tags": tags or ["general"],
-    }
-
-
 async def generate_with_llm(info: Dict) -> Dict:
     """使用 LLM 生成 postmortem"""
     try:
@@ -202,7 +134,9 @@ Diff preview: {info['diff'][:2500]}
             stream=False,
             temperature=0.2,
         )
-        return parse_llm_response(response)
+        return parse_llm_response(
+            response, {"title": "Parse failed", "severity": "low", "tags": ["parse-error"]}
+        )
     except Exception as e:
         print(f"Warning: LLM call failed: {e}")
         return extract_from_commit(info)
