@@ -16,7 +16,10 @@ from pydantic import Field
 from app.seo_content import BASE_URL, seo_content_generator
 from app.geography import candidate_grid, distance_meters, geographic_center
 from app.logger import logger
-from app.i18n import get_translations
+from app.venue_display import (
+    get_display_config, get_primary_keyword, normalize_language, result_text,
+    translate_keyword_label, translate_requirement_label,
+)
 from app.tool.base import BaseTool, ToolResult
 from app.config import config
 from app.tool.google_maps_client import (
@@ -300,390 +303,6 @@ class CafeRecommender(BaseTool):
         "_便利店": {"24小时营业": 0.9},
     }
 
-    PLACE_TYPE_CONFIG: Dict[str, Dict[str, str]] = {
-        "咖啡馆": {
-            "topic": "咖啡会",
-            "icon_header": "bxs-coffee-togo",
-            "icon_section": "bx-coffee",
-            "icon_card": "bxs-coffee-alt",
-            "map_legend": "咖啡馆",
-            "noun_singular": "咖啡馆",
-            "noun_plural": "咖啡馆",
-            "theme_primary": "#9c6644",  # 棕色系
-            "theme_primary_light": "#c68b59",
-            "theme_primary_dark": "#7f5539",
-            "theme_secondary": "#c9ada7",
-            "theme_light": "#f2e9e4",
-            "theme_dark": "#22223b",
-        },
-        "图书馆": {
-            "topic": "知书达理会",
-            "icon_header": "bxs-book",
-            "icon_section": "bx-book",
-            "icon_card": "bxs-book-reader",
-            "map_legend": "图书馆",
-            "noun_singular": "图书馆",
-            "noun_plural": "图书馆",
-            "theme_primary": "#4a6fa5",  # 蓝色系
-            "theme_primary_light": "#6e8fc5",
-            "theme_primary_dark": "#305182",
-            "theme_secondary": "#9dc0e5",
-            "theme_light": "#f0f5fa",
-            "theme_dark": "#2c3e50",
-        },
-        "餐厅": {
-            "topic": "美食汇",
-            "icon_header": "bxs-restaurant",
-            "icon_section": "bx-restaurant",
-            "icon_card": "bxs-restaurant",
-            "map_legend": "餐厅",
-            "noun_singular": "餐厅",
-            "noun_plural": "餐厅",
-            "theme_primary": "#e74c3c",  # 红色系
-            "theme_primary_light": "#f1948a",
-            "theme_primary_dark": "#c0392b",
-            "theme_secondary": "#fadbd8",
-            "theme_light": "#fef5e7",
-            "theme_dark": "#34222e",
-        },
-        "商场": {
-            "topic": "乐购汇",
-            "icon_header": "bxs-shopping-bag",
-            "icon_section": "bx-shopping-bag",
-            "icon_card": "bxs-store-alt",
-            "map_legend": "商场",
-            "noun_singular": "商场",
-            "noun_plural": "商场",
-            "theme_primary": "#8e44ad",  # 紫色系
-            "theme_primary_light": "#af7ac5",
-            "theme_primary_dark": "#6c3483",
-            "theme_secondary": "#d7bde2",
-            "theme_light": "#f4ecf7",
-            "theme_dark": "#3b1f2b",
-        },
-        "公园": {
-            "topic": "悠然汇",
-            "icon_header": "bxs-tree",
-            "icon_section": "bx-leaf",
-            "icon_card": "bxs-florist",
-            "map_legend": "公园",
-            "noun_singular": "公园",
-            "noun_plural": "公园",
-            "theme_primary": "#27ae60",  # 绿色系
-            "theme_primary_light": "#58d68d",
-            "theme_primary_dark": "#1e8449",
-            "theme_secondary": "#a9dfbf",
-            "theme_light": "#eafaf1",
-            "theme_dark": "#1e3b20",
-        },
-        "电影院": {
-            "topic": "光影汇",
-            "icon_header": "bxs-film",
-            "icon_section": "bx-film",
-            "icon_card": "bxs-movie-play",
-            "map_legend": "电影院",
-            "noun_singular": "电影院",
-            "noun_plural": "电影院",
-            "theme_primary": "#34495e",  # 深蓝灰色系
-            "theme_primary_light": "#5d6d7e",
-            "theme_primary_dark": "#2c3e50",
-            "theme_secondary": "#aeb6bf",
-            "theme_light": "#ebedef",
-            "theme_dark": "#17202a",
-        },
-        "篮球场": {
-            "topic": "篮球部落",
-            "icon_header": "bxs-basketball",
-            "icon_section": "bx-basketball",
-            "icon_card": "bxs-basketball",
-            "map_legend": "篮球场",
-            "noun_singular": "篮球场",
-            "noun_plural": "篮球场",
-            "theme_primary": "#f39c12",  # 橙色系
-            "theme_primary_light": "#f8c471",
-            "theme_primary_dark": "#d35400",
-            "theme_secondary": "#fdebd0",
-            "theme_light": "#fef9e7",
-            "theme_dark": "#4a2303",
-        },
-        "健身房": {
-            "topic": "健身汇",
-            "icon_header": "bx-dumbbell",
-            "icon_section": "bx-dumbbell",
-            "icon_card": "bx-dumbbell",
-            "map_legend": "健身房",
-            "noun_singular": "健身房",
-            "noun_plural": "健身房",
-            "theme_primary": "#e67e22",  # 活力橙色系
-            "theme_primary_light": "#f39c12",
-            "theme_primary_dark": "#d35400",
-            "theme_secondary": "#fdebd0",
-            "theme_light": "#fef9e7",
-            "theme_dark": "#4a2c03",
-        },
-        "KTV": {
-            "topic": "欢唱汇",
-            "icon_header": "bxs-microphone",
-            "icon_section": "bx-microphone",
-            "icon_card": "bxs-microphone",
-            "map_legend": "KTV",
-            "noun_singular": "KTV",
-            "noun_plural": "KTV",
-            "theme_primary": "#FF1493",  # 音乐粉色系
-            "theme_primary_light": "#FF69B4",
-            "theme_primary_dark": "#DC143C",
-            "theme_secondary": "#FFB6C1",
-            "theme_light": "#FFF0F5",
-            "theme_dark": "#8B1538",
-        },
-        "博物馆": {
-            "topic": "博古汇",
-            "icon_header": "bxs-institution",
-            "icon_section": "bx-institution",
-            "icon_card": "bxs-institution",
-            "map_legend": "博物馆",
-            "noun_singular": "博物馆",
-            "noun_plural": "博物馆",
-            "theme_primary": "#DAA520",  # 文化金色系
-            "theme_primary_light": "#FFD700",
-            "theme_primary_dark": "#B8860B",
-            "theme_secondary": "#F0E68C",
-            "theme_light": "#FFFACD",
-            "theme_dark": "#8B7355",
-        },
-        "景点": {
-            "topic": "游览汇",
-            "icon_header": "bxs-landmark",
-            "icon_section": "bx-landmark",
-            "icon_card": "bxs-landmark",
-            "map_legend": "景点",
-            "noun_singular": "景点",
-            "noun_plural": "景点",
-            "theme_primary": "#17A2B8",  # 旅游青色系
-            "theme_primary_light": "#20C997",
-            "theme_primary_dark": "#138496",
-            "theme_secondary": "#7FDBDA",
-            "theme_light": "#E0F7FA",
-            "theme_dark": "#00695C",
-        },
-        "酒吧": {
-            "topic": "夜宴汇",
-            "icon_header": "bxs-drink",
-            "icon_section": "bx-drink",
-            "icon_card": "bxs-drink",
-            "map_legend": "酒吧",
-            "noun_singular": "酒吧",
-            "noun_plural": "酒吧",
-            "theme_primary": "#2C3E50",  # 夜晚蓝色系
-            "theme_primary_light": "#5D6D7E",
-            "theme_primary_dark": "#1B2631",
-            "theme_secondary": "#85929E",
-            "theme_light": "#EBF5FB",
-            "theme_dark": "#17202A",
-        },
-        "茶楼": {
-            "topic": "茶韵汇",
-            "icon_header": "bxs-coffee-bean",
-            "icon_section": "bx-coffee-bean",
-            "icon_card": "bxs-coffee-bean",
-            "map_legend": "茶楼",
-            "noun_singular": "茶楼",
-            "noun_plural": "茶楼",
-            "theme_primary": "#52796F",  # 茶香绿色系
-            "theme_primary_light": "#84A98C",
-            "theme_primary_dark": "#354F52",
-            "theme_secondary": "#CAD2C5",
-            "theme_light": "#F7F9F7",
-            "theme_dark": "#2F3E46",
-        },
-        "default": {  # 默认主题颜色 (同咖啡馆)
-            "topic": "会面点",
-            "icon_header": "bxs-map-pin",
-            "icon_section": "bx-map-pin",
-            "icon_card": "bxs-location-plus",
-            "map_legend": "场所",
-            "noun_singular": "场所",
-            "noun_plural": "场所",
-            "theme_primary": "#9c6644",
-            "theme_primary_light": "#c68b59",
-            "theme_primary_dark": "#7f5539",
-            "theme_secondary": "#c9ada7",
-            "theme_light": "#f2e9e4",
-            "theme_dark": "#22223b",
-        },
-    }
-
-    PLACE_TYPE_CONFIG_EN: Dict[str, Dict[str, str]] = {
-        "咖啡馆": {
-            "topic": "Cafe Meetup",
-            "map_legend": "Cafes",
-            "noun_singular": "cafe",
-            "noun_plural": "cafes",
-        },
-        "图书馆": {
-            "topic": "Library Meetup",
-            "map_legend": "Libraries",
-            "noun_singular": "library",
-            "noun_plural": "libraries",
-        },
-        "餐厅": {
-            "topic": "Food Meetup",
-            "map_legend": "Restaurants",
-            "noun_singular": "restaurant",
-            "noun_plural": "restaurants",
-        },
-        "商场": {
-            "topic": "Shopping Meetup",
-            "map_legend": "Malls",
-            "noun_singular": "mall",
-            "noun_plural": "malls",
-        },
-        "公园": {
-            "topic": "Park Meetup",
-            "map_legend": "Parks",
-            "noun_singular": "park",
-            "noun_plural": "parks",
-        },
-        "电影院": {
-            "topic": "Movie Meetup",
-            "map_legend": "Cinemas",
-            "noun_singular": "cinema",
-            "noun_plural": "cinemas",
-        },
-        "篮球场": {
-            "topic": "Court Meetup",
-            "map_legend": "Basketball Courts",
-            "noun_singular": "basketball court",
-            "noun_plural": "basketball courts",
-        },
-        "健身房": {
-            "topic": "Fitness Meetup",
-            "map_legend": "Gyms",
-            "noun_singular": "gym",
-            "noun_plural": "gyms",
-        },
-        "KTV": {
-            "topic": "KTV Meetup",
-            "map_legend": "KTV Venues",
-            "noun_singular": "KTV venue",
-            "noun_plural": "KTV venues",
-        },
-        "博物馆": {
-            "topic": "Museum Meetup",
-            "map_legend": "Museums",
-            "noun_singular": "museum",
-            "noun_plural": "museums",
-        },
-        "景点": {
-            "topic": "Sightseeing Meetup",
-            "map_legend": "Attractions",
-            "noun_singular": "attraction",
-            "noun_plural": "attractions",
-        },
-        "酒吧": {
-            "topic": "Nightlife Meetup",
-            "map_legend": "Bars",
-            "noun_singular": "bar",
-            "noun_plural": "bars",
-        },
-        "茶楼": {
-            "topic": "Teahouse Meetup",
-            "map_legend": "Teahouses",
-            "noun_singular": "teahouse",
-            "noun_plural": "teahouses",
-        },
-        "default": {
-            "topic": "Meeting Spots",
-            "map_legend": "Venues",
-            "noun_singular": "venue",
-            "noun_plural": "venues",
-        },
-    }
-
-    REQUIREMENT_LABELS_EN: Dict[str, str] = {
-        "停车": "parking",
-        "停车方便": "easy parking",
-        "安静": "quiet",
-        "环境安静": "quiet setting",
-        "商务": "business-friendly",
-        "适合商务": "business-friendly",
-        "交通": "convenient transit",
-        "WiFi": "Wi-Fi",
-        "有WiFi": "Wi-Fi",
-        "有Wi-Fi": "Wi-Fi",
-        "包间": "private room",
-        "有包间": "private room",
-        "可以久坐": "good for long stays",
-        "适合儿童": "family-friendly",
-        "24小时营业": "24/7",
-    }
-
-    def _get_place_config(self, primary_keyword: str) -> Dict[str, str]:
-        """获取指定场所类型的显示配置"""
-        return self.PLACE_TYPE_CONFIG.get(
-            primary_keyword, self.PLACE_TYPE_CONFIG["default"]
-        )
-
-    @staticmethod
-    def _normalize_language(language: str) -> str:
-        """将语言参数归一化为 zh/en."""
-        return "en" if str(language or "").lower().startswith("en") else "zh"
-
-    def _get_primary_keyword(self, keywords: str) -> str:
-        """从多关键词输入中提取主关键词."""
-        tokens = [
-            token.strip()
-            for token in keywords.replace("、", " ").split()
-            if token.strip()
-        ]
-        return tokens[0] if tokens else "场所"
-
-    def _get_display_config(
-        self, primary_keyword: str, language: str
-    ) -> Dict[str, str]:
-        """根据语言返回带显示文案的场所配置."""
-        cfg = dict(self._get_place_config(primary_keyword))
-        if self._normalize_language(language) == "en":
-            cfg.update(
-                self.PLACE_TYPE_CONFIG_EN.get(
-                    primary_keyword, self.PLACE_TYPE_CONFIG_EN["default"]
-                )
-            )
-        return cfg
-
-    def _result_text(self, language: str, key: str, default: str, **kwargs: Any) -> str:
-        """读取结果页翻译文案，缺失时回退默认值."""
-        template = get_translations(self._normalize_language(language)).get(
-            key, default
-        )
-        try:
-            return template.format(**kwargs)
-        except (KeyError, IndexError, ValueError):
-            return template
-
-    def _translate_requirement_label(self, label: str, language: str) -> str:
-        """将需求标签翻译为结果页展示语言."""
-        if self._normalize_language(language) != "en":
-            return label
-        return self.REQUIREMENT_LABELS_EN.get(label, label)
-
-    def _translate_keyword_label(self, keyword: str, language: str) -> str:
-        """翻译结果页中展示的场景关键词."""
-        if self._normalize_language(language) != "en":
-            return keyword
-
-        expanded = "扩大范围" in keyword
-        base_keyword = keyword.replace("（扩大范围）", "").strip()
-        extra_map = {
-            "美食": "food venues",
-            "场所": "venue",
-        }
-        if base_keyword in self.PLACE_TYPE_CONFIG_EN:
-            translated = self.PLACE_TYPE_CONFIG_EN[base_keyword]["noun_singular"]
-        else:
-            translated = extra_map.get(base_keyword, base_keyword)
-        return f"{translated} (expanded radius)" if expanded else translated
-
     @staticmethod
     @lru_cache(maxsize=1)
     def _load_city_dataset() -> List[Dict]:
@@ -761,7 +380,7 @@ class CafeRecommender(BaseTool):
         transport_mode: str = "TRANSIT",  # Routes API travelMode，仅 Google 路径下生效
         tastes: Optional[List[str]] = None,  # 每人口味文本，与 locations 平行；仅 Google 路径生效
     ) -> ToolResult:
-        language = self._normalize_language(language)
+        language = normalize_language(language)
         # 根据语言切换地图 provider：英文走 Google Maps，中文走高德
         # 仅当 GOOGLE_MAPS_API_KEY 已配置时才启用 Google 路径，否则降级到高德保持向后兼容
         import os as _os
@@ -2285,7 +1904,7 @@ class CafeRecommender(BaseTool):
 
         基于场所在各维度的表现生成个性化推荐理由
         """
-        language = self._normalize_language(language)
+        language = normalize_language(language)
         reasons = []
 
         distance = place.get("_distance", float("inf"))
@@ -2339,7 +1958,7 @@ class CafeRecommender(BaseTool):
         # 需求匹配
         if matched_reqs:
             req_labels = [
-                self._translate_requirement_label(req, language)
+                translate_requirement_label(req, language)
                 for req in matched_reqs[:2]
             ]
             req_text = (
@@ -2353,7 +1972,7 @@ class CafeRecommender(BaseTool):
 
         # 场景匹配
         if scenario:
-            scenario_label = self._translate_keyword_label(scenario, language)
+            scenario_label = translate_keyword_label(scenario, language)
             reasons.append(
                 f"Fits the {scenario_label} scenario"
                 if language == "en"
@@ -2542,7 +2161,7 @@ class CafeRecommender(BaseTool):
         Returns:
             HTML 格式的交通停车建议
         """
-        language = self._normalize_language(language)
+        language = normalize_language(language)
         llm = _get_llm()
         if not llm:
             logger.info("LLM 不可用，使用默认交通建议")
@@ -2569,7 +2188,7 @@ Venues:
 {json.dumps(places_info, ensure_ascii=False)}
 
 Midpoint: {center_point[0]:.6f}, {center_point[1]:.6f}
-Venue type: {self._translate_keyword_label(keywords, language)}
+Venue type: {translate_keyword_label(keywords, language)}
 
 Return exactly 3 travel and parking suggestions as a JSON array:
 [{{"icon": "bx-train", "text": "Suggestion"}}]
@@ -2634,7 +2253,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         self, keywords: str, language: str = "zh"
     ) -> str:
         """生成默认交通建议（兜底逻辑）"""
-        language = self._normalize_language(language)
+        language = normalize_language(language)
         if language == "en":
             return """<li><i class='bx bx-check'></i>Use Google Maps or Apple Maps for turn-by-turn directions</li>
                         <li><i class='bx bx-check'></i>Leave about 30 minutes earlier during peak hours</li>
@@ -2775,7 +2394,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         - max_distance: 最大距离过滤(米)
         - price_range: 价格区间过滤
         """
-        language = self._normalize_language(language)
+        language = normalize_language(language)
         logger.info(f"开始V2多维度评分，共{len(places)}个场所")
 
         # ========== 硬筛选阶段 ==========
@@ -3050,7 +2669,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         taste_html: str = "",
         heat_cells: Optional[List[Dict]] = None,
     ) -> str:
-        language = self._normalize_language(language)
+        language = normalize_language(language)
         # 根据主题参数确定配置
         if theme:
             # 主题映射：前端theme -> 后端配置key
@@ -3073,9 +2692,9 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             primary_keyword = config_key if config_key != "default" else "场所"
         else:
             # 兼容旧逻辑：从关键词确定配置
-            primary_keyword = self._get_primary_keyword(keywords)
-        cfg = self._get_display_config(primary_keyword, language)
-        display_keyword = self._translate_keyword_label(primary_keyword, language)
+            primary_keyword = get_primary_keyword(keywords)
+        cfg = get_display_config(primary_keyword, language)
+        display_keyword = translate_keyword_label(primary_keyword, language)
         lang_attr = "en" if language == "en" else "zh-CN"
 
         city_name = self._extract_city_from_locations(locations)
@@ -3162,7 +2781,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         for idx, loc in enumerate(locations):
             location_markers.append(
                 {
-                    "name": self._result_text(
+                    "name": result_text(
                         language,
                         "result.map.participant_label",
                         "Location {index}: {name}",
@@ -3189,7 +2808,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 )
 
         center_marker = {
-            "name": self._result_text(
+            "name": result_text(
                 language, "result.map.best_point", "Best Meeting Point"
             ),
             "position": [center_point[0], center_point[1]],
@@ -3207,7 +2826,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 distance_meters(center_point, (loc["lng"], loc["lat"])) / 1000
             )
             distance_line = (
-                self._result_text(
+                result_text(
                     language,
                     "result.transport.distance_item",
                     "<strong>{name}</strong>: about <span class='distance'>{distance:.1f} km</span> from the midpoint",
@@ -3251,13 +2870,13 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         for place in places:
             rating = place.get("biz_ext", {}).get(
                 "rating",
-                self._result_text(language, "result.place.no_rating", "No rating yet")
+                result_text(language, "result.place.no_rating", "No rating yet")
                 if language == "en"
                 else "暂无评分",
             )
             address = place.get(
                 "address",
-                self._result_text(
+                result_text(
                     language, "result.place.unknown_address", "Address unavailable"
                 )
                 if language == "en"
@@ -3265,7 +2884,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             )
             business_hours = place.get(
                 "business_hours",
-                self._result_text(
+                result_text(
                     language, "result.place.unknown_hours", "Hours unavailable"
                 )
                 if language == "en"
@@ -3275,7 +2894,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 business_hours = "; ".join(business_hours)
             tel = place.get(
                 "tel",
-                self._result_text(
+                result_text(
                     language, "result.place.unknown_phone", "Phone unavailable"
                 )
                 if language == "en"
@@ -3310,7 +2929,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                         icon = "bx-check-circle"
                         tag_class = "match-tag-high"
                         tooltip = (
-                            self._result_text(
+                            result_text(
                                 language, "result.match.verified", "Verified"
                             )
                             if language == "en"
@@ -3320,7 +2939,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                         icon = "bx-check"
                         tag_class = "match-tag-medium"
                         tooltip = (
-                            self._result_text(
+                            result_text(
                                 language, "result.match.brand_signal", "Brand signal"
                             )
                             if language == "en"
@@ -3330,7 +2949,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                         icon = "bx-question-mark"
                         tag_class = "match-tag-low"
                         tooltip = (
-                            self._result_text(
+                            result_text(
                                 language,
                                 "result.match.confirm",
                                 "Suggested, please confirm",
@@ -3338,7 +2957,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                             if language == "en"
                             else "建议确认"
                         )
-                    label = self._translate_requirement_label(req, language)
+                    label = translate_requirement_label(req, language)
                     match_tags.append(
                         f"<span class='match-tag {tag_class}' title='{tooltip}'><i class='bx {icon}'></i>{label}</span>"
                     )
@@ -3349,7 +2968,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
 
             lng_str, lat_str = place.get("location", ",").split(",")
             distance_text = (
-                self._result_text(
+                result_text(
                     language, "result.place.unknown_distance", "Distance unavailable"
                 )
                 if language == "en"
@@ -3378,7 +2997,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
 
             total_score = place.get("_score", 0)
             score_title = (
-                self._result_text(
+                result_text(
                     language,
                     "result.place.score_title",
                     "Overall score: {score:.0f}/100",
@@ -3398,7 +3017,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                         <div>
                             <h3 class="cafe-name">{place["name"]}</h3>
                         </div>
-                        <span class="cafe-rating">{self._result_text(language, "result.place.rating_label", "Rating") if language == "en" else "评分"}: {rating}</span>
+                        <span class="cafe-rating">{result_text(language, "result.place.rating_label", "Rating") if language == "en" else "评分"}: {rating}</span>
                     </div>{reason_html}{self._render_taste_fit(place)}
                     <div class="cafe-details">
                         <div class="cafe-info">
@@ -3423,7 +3042,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                         </div>
                         <div class="cafe-actions">
                             <a href="https://uri.amap.com/marker?position={map_link_coords}&name={place["name"]}" target="_blank">
-                                <i class='bx bx-navigation'></i>{self._result_text(language, "result.place.navigate", "Navigate") if language == "en" else "导航"}
+                                <i class='bx bx-navigation'></i>{result_text(language, "result.place.navigate", "Navigate") if language == "en" else "导航"}
                             </a>
                         </div>
                     </div>
@@ -3435,13 +3054,13 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             place_cards_html = f"""
             <div class="empty-state">
                 <i class='bx bx-coffee empty-state-icon'></i>
-                <h3 class="empty-state-title">{self._result_text(language, "result.empty.title", "No recommended {venues} found", venues=cfg["noun_plural"]) if language == "en" else f"暂无推荐{cfg['noun_plural']}"}</h3>
+                <h3 class="empty-state-title">{result_text(language, "result.empty.title", "No recommended {venues} found", venues=cfg["noun_plural"]) if language == "en" else f"暂无推荐{cfg['noun_plural']}"}</h3>
                 <p class="empty-state-description">
-                    {self._result_text(language, "result.empty.desc_line1", "We couldn't find any matching {venues} in the selected area.", venues=cfg["noun_plural"]) if language == "en" else f"很抱歉，在您指定的区域内未能找到符合条件的{cfg['noun_plural']}。"}<br>
-                    {self._result_text(language, "result.empty.desc_line2", "Try expanding the radius or adjusting your keywords.") if language == "en" else "建议扩大搜索范围或调整搜索关键词。"}
+                    {result_text(language, "result.empty.desc_line1", "We couldn't find any matching {venues} in the selected area.", venues=cfg["noun_plural"]) if language == "en" else f"很抱歉，在您指定的区域内未能找到符合条件的{cfg['noun_plural']}。"}<br>
+                    {result_text(language, "result.empty.desc_line2", "Try expanding the radius or adjusting your keywords.") if language == "en" else "建议扩大搜索范围或调整搜索关键词。"}
                 </p>
                 <a href="/public/meetspot_finder.html" class="btn-modern btn-primary-modern">
-                    <i class='bx bx-redo'></i>{self._result_text(language, "result.nav.research", "Search Again") if language == "en" else "重新搜索"}
+                    <i class='bx bx-redo'></i>{result_text(language, "result.nav.research", "Search Again") if language == "en" else "重新搜索"}
                 </a>
             </div>"""
 
@@ -3490,12 +3109,12 @@ Return exactly 3 travel and parking suggestions as a JSON array:
 
         # 地图初始化脚本：根据 provider 切换 Amap / Google Maps
         _map_load_error_text = (
-            self._result_text(language, "result.map.load_error", "Map failed to load")
+            result_text(language, "result.map.load_error", "Map failed to load")
             if language == "en"
             else "地图加载失败"
         )
         _best_point_text = (
-            self._result_text(language, "result.map.best_point", "Best Meeting Point")
+            result_text(language, "result.map.best_point", "Best Meeting Point")
             if language == "en"
             else "最佳会面点"
         )
@@ -4275,16 +3894,16 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         }" style="color:white;text-decoration:none;font-family:'Outfit',sans-serif;font-weight:700;font-size:1.1rem;">MeetSpot</a>
         <div style="display:flex;gap:16px;align-items:center;">
             <a href="/public/meetspot_finder.html" style="color:#06D6A0;text-decoration:none;font-size:0.9rem;">{
-            self._result_text(language, "result.nav.research", "Search Again")
+            result_text(language, "result.nav.research", "Search Again")
             if language == "en"
             else "重新搜索"
         }</a>
             <button onclick="navigator.clipboard.writeText(location.href).then(function(){{this.textContent='{
-            self._result_text(language, "result.nav.copied", "Copied!")
+            result_text(language, "result.nav.copied", "Copied!")
             if language == "en"
             else "已复制!"
         }'}}.bind(this))" data-track="result_share" data-track-label="copy_link" style="background:#FF6B35;color:white;border:none;padding:6px 14px;border-radius:8px;cursor:pointer;font-size:0.85rem;">{
-            self._result_text(language, "result.nav.copy_link", "Copy Link")
+            result_text(language, "result.nav.copy_link", "Copy Link")
             if language == "en"
             else "复制链接"
         }</button>
@@ -4296,7 +3915,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 <i class='bx {cfg["icon_header"]} coffee-icon'></i>{cfg["topic"]}
             </div>
             <div class="header-subtitle">{
-            self._result_text(
+            result_text(
                 language,
                 "result.header.subtitle",
                 "Best meeting {venues} selected for your group",
@@ -4312,7 +3931,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             f'''<div class="fallback-notice">
         <i class="bx bx-info-circle"></i>
         <span class="fallback-notice-text">
-            {self._result_text(language, "result.fallback.message", 'We could not find "{keyword}", so we recommended nearby <span class="fallback-notice-keyword">{fallback}</span> instead.', keyword=self._translate_keyword_label(keywords, language), fallback=self._translate_keyword_label(fallback_keyword, language)) if language == "en" else f'未找到「{keywords}」相关场所，已为您推荐附近的「<span class="fallback-notice-keyword">{fallback_keyword}</span>」'}
+            {result_text(language, "result.fallback.message", 'We could not find "{keyword}", so we recommended nearby <span class="fallback-notice-keyword">{fallback}</span> instead.', keyword=translate_keyword_label(keywords, language), fallback=translate_keyword_label(fallback_keyword, language)) if language == "en" else f'未找到「{keywords}」相关场所，已为您推荐附近的「<span class="fallback-notice-keyword">{fallback_keyword}</span>」'}
         </span>
     </div>'''
             if fallback_used and fallback_keyword
@@ -4324,7 +3943,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
     <div class="container main-content">
         <div class="card glass-card">
             <h2 class="section-title"><i class='bx bx-info-circle'></i>{
-            self._result_text(
+            result_text(
                 language, "result.summary.title", "Recommendation Summary"
             )
             if language == "en"
@@ -4333,12 +3952,12 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             <div class="summary-card">
                 <div class="summary-item">
                     <div class="summary-label">{
-            self._result_text(language, "result.summary.participants", "Participants")
+            result_text(language, "result.summary.participants", "Participants")
             if language == "en"
             else "参与地点数"
         }</div>
                     <div class="summary-value">{
-            self._result_text(
+            result_text(
                 language,
                 "result.summary.participants_value",
                 "{count} locations",
@@ -4350,7 +3969,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 </div>
                 <div class="summary-item">
                     <div class="summary-label">{
-            self._result_text(
+            result_text(
                 language,
                 "result.summary.recommendations",
                 "Recommended {venues}",
@@ -4360,7 +3979,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             else f"推荐{cfg['noun_plural']}数"
         }</div>
                     <div class="summary-value">{
-            self._result_text(
+            result_text(
                 language,
                 "result.summary.recommendations_value",
                 "{count} {venues}",
@@ -4373,7 +3992,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 </div>
                 <div class="summary-item">
                     <div class="summary-label">{
-            self._result_text(
+            result_text(
                 language, "result.summary.requirements", "Special Requirements"
             )
             if language == "en"
@@ -4382,7 +4001,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                     <div class="summary-value">{
             user_requirements
             or (
-                self._result_text(
+                result_text(
                     language, "result.summary.none", "No special requirements"
                 )
                 if language == "en"
@@ -4395,7 +4014,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         {search_process_html}
         <div class="card glass-card">
             <h2 class="section-title"><i class='bx bx-map-pin'></i>{
-            self._result_text(
+            result_text(
                 language, "result.section.locations", "Participant Locations"
             )
             if language == "en"
@@ -4403,15 +4022,15 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         }</h2>
             <table class="location-table">
                 <thead><tr><th>{
-            self._result_text(language, "result.table.index", "#")
+            result_text(language, "result.table.index", "#")
             if language == "en"
             else "序号"
         }</th><th>{
-            self._result_text(language, "result.table.name", "Location")
+            result_text(language, "result.table.name", "Location")
             if language == "en"
             else "地点名称"
         }</th><th>{
-            self._result_text(language, "result.table.address", "Address")
+            result_text(language, "result.table.address", "Address")
             if language == "en"
             else "详细地址"
         }</th></tr></thead>
@@ -4420,7 +4039,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         </div>
         <div class="card glass-card">
             <h2 class="section-title"><i class='bx bx-map-alt'></i>{
-            self._result_text(language, "result.section.map", "Map Overview")
+            result_text(language, "result.section.map", "Map Overview")
             if language == "en"
             else "地图展示"
         }</h2>
@@ -4428,12 +4047,12 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 <div id="map"></div>
                 <div class="map-legend">
                     <div class="legend-item"><div class="legend-color legend-center"></div><span>{
-            self._result_text(language, "result.map.best_point", "Best Meeting Point")
+            result_text(language, "result.map.best_point", "Best Meeting Point")
             if language == "en"
             else "最佳会面点"
         }</span></div>
                     <div class="legend-item"><div class="legend-color legend-location"></div><span>{
-            self._result_text(language, "result.map.locations", "Participant Locations")
+            result_text(language, "result.map.locations", "Participant Locations")
             if language == "en"
             else "所在地点"
         }</span></div>
@@ -4450,7 +4069,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         {taste_html}
         <div class="card glass-card">
             <h2 class="section-title"><i class='bx {cfg["icon_section"]}'></i>{
-            self._result_text(
+            result_text(
                 language,
                 "result.section.venues",
                 "Recommended {venues}",
@@ -4465,7 +4084,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         </div>
         <div class="card glass-card">
             <h2 class="section-title"><i class='bx bx-car'></i>{
-            self._result_text(
+            result_text(
                 language, "result.transport.title", "Travel & Parking Tips"
             )
             if language == "en"
@@ -4474,12 +4093,12 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             <div class="transportation-info">
                 <div class="transport-card">
                     <h3 class="transport-title"><i class='bx bx-trip'></i>{
-            self._result_text(language, "result.transport.routes", "Getting There")
+            result_text(language, "result.transport.routes", "Getting There")
             if language == "en"
             else "前往方式"
         }</h3>
                     <p>{
-            self._result_text(
+            result_text(
                 language,
                 "result.transport.center_near",
                 "The fair midpoint is the marker on the map above. Distance from each starting point:",
@@ -4493,7 +4112,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 </div>
                 <div class="transport-card">
                     <h3 class="transport-title"><i class='bx bxs-car-garage'></i>{
-            self._result_text(
+            result_text(
                 language, "result.transport.smart", "Smart Travel Suggestions"
             )
             if language == "en"
@@ -4508,7 +4127,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             "/en/" if language == "en" else "/"
         }" class="btn-modern btn-primary-modern">
                 <i class='bx bx-left-arrow-alt'></i>{
-            self._result_text(language, "result.nav.home", "Back to Home")
+            result_text(language, "result.nav.home", "Back to Home")
             if language == "en"
             else "返回首页"
         }
@@ -4518,7 +4137,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
     <footer class="footer">
         <div class="container">
             <p>{
-            self._result_text(
+            result_text(
                 language,
                 "result.footer.text",
                 "© {year} {topic} - Smart {noun} recommendation service | Map data: Google Maps",
@@ -4564,9 +4183,9 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         skipped_locations: Optional[List[str]] = None,
         language: str = "zh",
     ) -> str:
-        language = self._normalize_language(language)
-        primary_keyword = self._get_primary_keyword(keywords)
-        cfg = self._get_display_config(primary_keyword, language)
+        language = normalize_language(language)
+        primary_keyword = get_primary_keyword(keywords)
+        cfg = get_display_config(primary_keyword, language)
         num_places = len(places)
 
         if language == "en":
@@ -4584,7 +4203,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         if fallback_used and fallback_keyword:
             if language == "en":
                 result.append(
-                    f'> Note: "{self._translate_keyword_label(keywords, language)}" was not found, so nearby "{self._translate_keyword_label(fallback_keyword, language)}" venues were recommended instead.'
+                    f'> Note: "{translate_keyword_label(keywords, language)}" was not found, so nearby "{translate_keyword_label(fallback_keyword, language)}" venues were recommended instead.'
                 )
             else:
                 result.append(
@@ -4897,10 +4516,10 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             Dict
         ] = None,  # 真实通勤时间核验记录（见 _verify_commute_fairness）
     ) -> str:
-        language = self._normalize_language(language)
-        primary_keyword = self._get_primary_keyword(keywords)
-        cfg = self._get_display_config(primary_keyword, language)
-        keyword_label = self._translate_keyword_label(primary_keyword, language)
+        language = normalize_language(language)
+        primary_keyword = get_primary_keyword(keywords)
+        cfg = get_display_config(primary_keyword, language)
+        keyword_label = translate_keyword_label(primary_keyword, language)
         search_steps = []
 
         # Step 1: 位置分析 - 显示坐标信息
@@ -5000,7 +4619,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             if detected_requirements:
                 req_tags = "".join(
                     [
-                        f"<span class='ai-req-tag'>{self._translate_requirement_label(req, language)}</span>"
+                        f"<span class='ai-req-tag'>{translate_requirement_label(req, language)}</span>"
                         for req in detected_requirements
                     ]
                 )
@@ -5152,7 +4771,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 if matched_reqs:
                     for r in matched_reqs[:3]:
                         conf = confidence_map.get(r, "low")
-                        req_badges += f"<span class='ai-conf-badge {conf}'>{self._translate_requirement_label(r, language)}</span>"
+                        req_badges += f"<span class='ai-conf-badge {conf}'>{translate_requirement_label(r, language)}</span>"
 
                 medal = ["🥇", "🥈", "🥉"][idx]
                 top_places_html += f"""

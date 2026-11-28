@@ -94,7 +94,6 @@ Complexity scoring (`assess_request_complexity` in `api/index.py`): 3 locations 
 ```
 app/tool/meetspot_recommender.py    # Main recommendation engine (CafeRecommender class)
   |- _enhance_address()             # 10 hardcoded aliases with city prefix
-  |- PLACE_TYPE_CONFIG dict         # 13 venue themes + default, with colors, icons
   |- BRAND_FEATURES dict            # 50+ brand profiles with feature scores
   |- _rank_places()                 # 100-point scoring algorithm
   |- _generate_html_content()       # Standalone HTML with Amap JS API
@@ -194,7 +193,7 @@ Two-stage distance handling in `meetspot_recommender.py`:
 **For cross-city ambiguity**: Add to the `alias_to_fullname` dict inside `_enhance_address()` in `meetspot_recommender.py` with full city prefix (e.g., "华工" -> "广东省广州市华南理工大学"). These hardcoded aliases include city/district for geocoding precision.
 
 ### Adding Venue Themes
-Add entry to `PLACE_TYPE_CONFIG` with: Chinese name, Boxicons icons, 6 color values.
+Update `DesignTokens.VENUE_THEMES` for shared icons and Chinese labels. Result-page icon colors and English labels live in `app/venue_display.py`.
 
 ### Sitemap lastmod
 `seo_pages.py` sitemap 用静态 `CONTENT_DATES` 字典，不要用 `datetime.now()`。Google 会忽略不可靠的 lastmod 信号。内容实际更新时手动修改日期。
