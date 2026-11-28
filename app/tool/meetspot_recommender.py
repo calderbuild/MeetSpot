@@ -13,6 +13,7 @@ from pydantic import Field
 
 from app.seo_content import BASE_URL, seo_content_generator
 from app.geography import candidate_grid, distance_meters, geographic_center
+from app.map_config import amap_browser_config
 from app.logger import logger
 from app.ranking import rank_places
 from app.venue_display import (
@@ -1476,13 +1477,13 @@ class CafeRecommender(BaseTool):
             async with session.get(url, params=params) as response:
                 if response.status != 200:
                     logger.error(
-                        f"高德地图POI搜索失败: {response.status}, 参数: {params}"
+                        f"高德地图POI搜索失败: {response.status}"
                     )
                     return []
                 data = await response.json()
                 if data["status"] != "1":
                     logger.error(
-                        f"POI搜索API返回错误: {data.get('info', '未知错误')}, 参数: {params}"
+                        f"POI搜索API返回错误: {data.get('info', '未知错误')}"
                     )
                     return []
                 pois = data.get("pois", [])
@@ -2566,16 +2567,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             )
         else:
             # 高德分支：从原 inline 模板抽出来，做相同 placeholder 替换
-            _amap_security = (
-                config.amap.security_js_code
-                if (
-                    hasattr(config, "amap")
-                    and config.amap
-                    and hasattr(config.amap, "security_js_code")
-                    and config.amap.security_js_code
-                )
-                else os.getenv("AMAP_SECURITY_JS_CODE", "")
-            )
+            browser_settings = amap_browser_config(getattr(config, "amap", None))
             map_script_block = (
                 """
     <script type="text/javascript">
@@ -2680,8 +2672,8 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             }
         }
     </script>""".replace("__MARKERS__", markers_json)
-                .replace("__AMAP_SECURITY__", _amap_security.replace('"', '\\"'))
-                .replace("__AMAP_KEY__", str(self.api_key or "").replace('"', '\\"'))
+                .replace("__AMAP_SECURITY__", browser_settings["security_js_code"].replace('"', '\\"'))
+                .replace("__AMAP_KEY__", browser_settings["api_key"].replace('"', '\\"'))
                 .replace("__BEST_LABEL__", _best_point_text.replace('"', '\\"'))
                 .replace("__LOAD_ERROR__", _map_load_error_text.replace('"', '\\"'))
                 .replace("__CENTER_LAT__", str(_center_lat))

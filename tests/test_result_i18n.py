@@ -151,3 +151,13 @@ def test_result_translation_keys_exist():
 def test_meetspot_request_accepts_language():
     request = MeetSpotRequest(locations=["A", "B"], language="en")
     assert request.language == "en"
+
+
+def test_amap_result_embeds_only_the_browser_key(monkeypatch):
+    recommender = _make_recommender(monkeypatch)
+    monkeypatch.setenv("AMAP_JS_API_KEY", "browser-fixture")
+    page = asyncio.run(recommender._generate_html_content(
+        _sample_locations(), [], (116.3180, 39.9975), "", "咖啡馆",
+    ))
+    assert 'key: "browser-fixture"' in page
+    assert recommender.api_key not in page

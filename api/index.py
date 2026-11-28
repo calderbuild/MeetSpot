@@ -31,6 +31,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 # WhiteNoise将通过StaticFiles中间件集成，不需要ASGI↔WSGI转换
 from api.routers import auth, payment, seo_pages
+from app.map_config import amap_browser_config
 from app.payment import revenuecat
 from app.i18n import detect_language, t as _t
 
@@ -370,8 +371,6 @@ PRESET_QUESTIONS_EN = [
 
 # 环境变量配置
 AMAP_API_KEY = os.getenv("AMAP_API_KEY", "")
-AMAP_JS_API_KEY = os.getenv("AMAP_JS_API_KEY", "")  # JS API key for frontend map
-AMAP_SECURITY_JS_CODE = os.getenv("AMAP_SECURITY_JS_CODE", "")
 
 # Google Maps 国际场景（/en/ 路径下使用）
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
@@ -1305,20 +1304,7 @@ async def get_amap_config():
 
     Note: 前端需要 JS API key，与后端 geocoding 使用的 Web服务 key 不同
     """
-    # 优先使用 JS API key（前端地图专用）
-    js_api_key = AMAP_JS_API_KEY
-    security_js_code = AMAP_SECURITY_JS_CODE
-
-    # 从 config.toml 获取（如果存在）
-    if config and hasattr(config, "amap") and config.amap:
-        if not js_api_key:
-            js_api_key = getattr(config.amap, "js_api_key", "")
-        if not security_js_code:
-            security_js_code = getattr(config.amap, "security_js_code", "")
-
-    # 不把后端 Web 服务 key 当 JS key 返回，避免密钥泄露；
-    # 未配置 JS key 时前端地图优雅降级
-    return {"api_key": js_api_key, "security_js_code": security_js_code}
+    return amap_browser_config(getattr(config, "amap", None))
 
 
 @app.get("/api/config/google_maps")

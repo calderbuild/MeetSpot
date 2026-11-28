@@ -210,20 +210,10 @@ class Config:
         amap_config = raw_config.get("amap", {})
         amap_settings = None
         # 优先使用环境变量中的 AMAP_API_KEY
-        if amap_api_key:
+        amap_key = amap_api_key or (amap_config or {}).get("api_key")
+        if amap_key:
             amap_settings = AMapSettings(
-                api_key=amap_api_key,
-                js_api_key=(
-                    amap_js_api_key
-                    or amap_config.get("js_api_key", "")
-                    or amap_config.get("web_api_key", "")
-                ),
-                security_js_code=amap_security_js_code
-                or amap_config.get("security_js_code", ""),
-            )
-        elif amap_config and amap_config.get("api_key"):
-            amap_settings = AMapSettings(
-                api_key=amap_config.get("api_key", ""),
+                api_key=amap_key,
                 js_api_key=(
                     amap_js_api_key
                     or amap_config.get("js_api_key", "")
