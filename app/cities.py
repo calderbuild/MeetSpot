@@ -3,6 +3,7 @@
 import json
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 CATALOG = Path(__file__).resolve().parents[1] / "data/cities.json"
@@ -20,11 +21,15 @@ def load_cities() -> list[dict]:
         return _read_catalog()
     except FileNotFoundError:
         CATALOG.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with CATALOG.open("x", encoding="utf-8") as stream:
+        with TemporaryDirectory(dir=CATALOG.parent) as directory:
+            staged = Path(directory) / CATALOG.name
+            with staged.open("w", encoding="utf-8") as stream:
                 json.dump({"cities": []}, stream, ensure_ascii=False, indent=2)
-        except FileExistsError:
-            pass
+            # Publish the complete file only if another worker hasn't won the race.
+            try:
+                CATALOG.hardlink_to(staged)
+            except FileExistsError:
+                pass
         return _read_catalog()
 
 
