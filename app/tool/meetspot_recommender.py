@@ -3,7 +3,6 @@ from copy import deepcopy
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
-import aiohttp
 from pydantic import Field
 
 from app.geography import candidate_grid, distance_meters, geographic_center
@@ -11,6 +10,7 @@ from app.logger import logger
 from app.ranking import rank_places
 from app import result_page
 from app.venue_display import normalize_language
+from app.tool import amap_client
 from app.tool.base import BaseTool, ToolResult
 from app.config import config
 from app.tool.google_maps_client import (
@@ -521,6 +521,9 @@ class CafeRecommender(BaseTool):
             )
             return ToolResult(output=result_text)
 
+        except amap_client.AMapRequestError as exc:
+            logger.error(str(exc))
+            return ToolResult(output=f"推荐失败: {exc}")
         except Exception as e:
             logger.exception(f"场所推荐过程中发生错误: {str(e)}")
             return ToolResult(output=f"推荐失败: {str(e)}")
@@ -606,7 +609,6 @@ class CafeRecommender(BaseTool):
         if not keyword:
             return None
 
-        url = "https://restapi.amap.com/v3/place/text"
         params: Dict[str, Any] = {
             "key": self.api_key,
             "keywords": keyword,
@@ -618,11 +620,9 @@ class CafeRecommender(BaseTool):
             params["citylimit"] = "true"
 
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, params=params) as response:
-                    if response.status != 200:
-                        return None
-                    data = await response.json()
+            status, data = await amap_client.get_json("place/text", params)
+            if status != 200:
+                return None
 
             if data.get("info") == "CUQPS_HAS_EXCEEDED_THE_LIMIT":
                 return None
@@ -796,7 +796,6 @@ class CafeRecommender(BaseTool):
         # POI 不可用时回退到 Geocode
         enhanced_address = self._enhance_address(address)
 
-        url = "https://restapi.amap.com/v3/geocode/geo"
         params = {"key": self.api_key, "address": enhanced_address, "output": "json"}
 
         # 重试机制，最多重试3次（优化延迟以提升性能）
@@ -807,43 +806,41 @@ class CafeRecommender(BaseTool):
                 if attempt > 0:
                     await asyncio.sleep(0.2 * attempt)  # 200ms递增延迟（优化：原为1s）
 
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(url, params=params) as response:
-                        if response.status != 200:
-                            logger.error(
-                                f"高德地图API地理编码请求失败: {response.status}, 地址: {address}, 尝试: {attempt + 1}"
-                            )
-                            if attempt == max_retries - 1:
-                                return None
-                            continue
+                status, data = await amap_client.get_json("geocode/geo", params)
+                if status != 200:
+                    logger.error(
+                        f"高德地图API地理编码请求失败: {status}, 地址: {address}, 尝试: {attempt + 1}"
+                    )
+                    if attempt == max_retries - 1:
+                        return None
+                    continue
 
-                        data = await response.json()
 
-                        # 检查API限制错误
-                        if data.get("info") == "CUQPS_HAS_EXCEEDED_THE_LIMIT":
-                            logger.warning(
-                                f"API并发限制超出，地址: {address}, 尝试: {attempt + 1}, 等待后重试"
-                            )
-                            if attempt == max_retries - 1:
-                                logger.error(
-                                    f"地理编码失败: API并发限制超出，地址: {address}"
-                                )
-                                return None
-                            await asyncio.sleep(
-                                0.5 * (attempt + 1)
-                            )  # 500ms延迟（优化：原为2s）
-                            continue
+                # 检查API限制错误
+                if data.get("info") == "CUQPS_HAS_EXCEEDED_THE_LIMIT":
+                    logger.warning(
+                        f"API并发限制超出，地址: {address}, 尝试: {attempt + 1}, 等待后重试"
+                    )
+                    if attempt == max_retries - 1:
+                        logger.error(
+                            f"地理编码失败: API并发限制超出，地址: {address}"
+                        )
+                        return None
+                    await asyncio.sleep(
+                        0.5 * (attempt + 1)
+                    )  # 500ms延迟（优化：原为2s）
+                    continue
 
-                        if data["status"] != "1" or not data["geocodes"]:
-                            logger.error(
-                                f"地理编码失败: {data.get('info', '未知错误')}, 地址: {address}"
-                            )
-                            return None
+                if data["status"] != "1" or not data["geocodes"]:
+                    logger.error(
+                        f"地理编码失败: {data.get('info', '未知错误')}, 地址: {address}"
+                    )
+                    return None
 
-                        result = data["geocodes"][0]
-                        # 缓存大小限制：超限时删除最旧的条目
-                        _remember(self.geocode_cache, cache_key, result, self.GEOCODE_CACHE_MAX)
-                        return result
+                result = data["geocodes"][0]
+                # 缓存大小限制：超限时删除最旧的条目
+                _remember(self.geocode_cache, cache_key, result, self.GEOCODE_CACHE_MAX)
+                return result
 
             except Exception as e:
                 logger.error(
@@ -1300,7 +1297,6 @@ class CafeRecommender(BaseTool):
             _remember(self.poi_cache, cache_key, pois, self.POI_CACHE_MAX)
             return pois
 
-        url = "https://restapi.amap.com/v3/place/around"
         params = {
             "key": self.api_key,
             "location": location,
@@ -1313,23 +1309,21 @@ class CafeRecommender(BaseTool):
         if types:
             params["types"] = types
 
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, params=params) as response:
-                if response.status != 200:
-                    logger.error(
-                        f"高德地图POI搜索失败: {response.status}"
-                    )
-                    return []
-                data = await response.json()
-                if data["status"] != "1":
-                    logger.error(
-                        f"POI搜索API返回错误: {data.get('info', '未知错误')}"
-                    )
-                    return []
-                pois = data.get("pois", [])
-                # 缓存大小限制：超限时删除最旧的条目
-                _remember(self.poi_cache, cache_key, pois, self.POI_CACHE_MAX)
-                return pois
+        status, data = await amap_client.get_json("place/around", params)
+        if status != 200:
+            logger.error(
+                f"高德地图POI搜索失败: {status}"
+            )
+            return []
+        if data["status"] != "1":
+            logger.error(
+                f"POI搜索API返回错误: {data.get('info', '未知错误')}"
+            )
+            return []
+        pois = data.get("pois", [])
+        # 缓存大小限制：超限时删除最旧的条目
+        _remember(self.poi_cache, cache_key, pois, self.POI_CACHE_MAX)
+        return pois
 
     # ========== Qloo 多人口味公平 ==========
 

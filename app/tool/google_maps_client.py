@@ -52,7 +52,7 @@ async def google_geocode(
                     return None
                 data = await resp.json()
     except Exception as e:
-        logger.error(f"Google Geocoding 异常: {e}, 地址: {address}")
+        logger.error(f"Google Geocoding 异常: {type(e).__name__}, 地址: {address}")
         return None
 
     if data.get("status") != "OK":
@@ -168,14 +168,13 @@ async def google_search_pois(
         async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
             async with session.post(url, headers=headers, json=body) as resp:
                 if resp.status != 200:
-                    text = await resp.text()
                     logger.error(
-                        f"Google Places 请求失败: {resp.status}, 响应: {text[:200]}"
+                        f"Google Places 请求失败: {resp.status}"
                     )
                     return []
                 data = await resp.json()
     except Exception as e:
-        logger.error(f"Google Places 异常: {e}")
+        logger.error(f"Google Places 异常: {type(e).__name__}")
         return []
 
     pois: List[Dict[str, Any]] = []

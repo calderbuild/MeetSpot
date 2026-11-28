@@ -125,14 +125,13 @@ async def google_route_matrix(
                 ROUTE_MATRIX_URL, headers=headers, json=body
             ) as resp:
                 if resp.status != 200:
-                    text = await resp.text()
                     logger.error(
-                        f"Google Route Matrix 请求失败: {resp.status}, 响应: {text[:200]}"
+                        f"Google Route Matrix 请求失败: {resp.status}"
                     )
                     return []
                 data = await resp.json()
     except Exception as e:
-        logger.error(f"Google Route Matrix 异常: {e}")
+        logger.error(f"Google Route Matrix 异常: {type(e).__name__}")
         return []
 
     return _parse_route_matrix_response(data)

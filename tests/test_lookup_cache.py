@@ -22,3 +22,24 @@ def test_poi_cache_keeps_raw_results_and_separates_limits(monkeypatch):
     assert len(search(2)) == 2
     assert len(search(1)) == 1
     assert calls == [1, 2, 1]
+
+
+def test_map_failure_hides_request_details(monkeypatch):
+    import aiohttp
+    import pytest
+
+    class FailedSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def get(self, url, params):
+            raise aiohttp.ClientError(f"request failed with key {params['key']}")
+
+    monkeypatch.setattr(aiohttp, "ClientSession", FailedSession)
+    tool = engine.CafeRecommender(api_key="server-fixture")
+    with pytest.raises(Exception) as failure:
+        asyncio.run(tool.search_pois("1,2", "coffee"))
+    assert "server-fixture" not in str(failure.value)
