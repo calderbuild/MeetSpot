@@ -9,6 +9,9 @@ from __future__ import annotations
 from typing import Dict
 
 
+BASE_URL = "https://meetspot-irq2.onrender.com"
+
+
 class SEOContentGenerator:
     """封装SEO内容生成逻辑."""
 
@@ -99,13 +102,12 @@ class SEOContentGenerator:
 
     def generate_schema_org(self, page_type: str, data: Dict) -> Dict:
         """生成Schema.org结构化数据."""
-        base_url = "https://meetspot-irq2.onrender.com"
         if page_type == "webapp":
             return {
                 "@context": "https://schema.org",
                 "@type": "WebApplication",
                 "name": "MeetSpot",
-                "url": base_url + "/",
+                "url": BASE_URL + "/",
                 "description": "Find the perfect meeting location midpoint for groups",
                 "applicationCategory": "UtilitiesApplication",
                 "operatingSystem": "Web",
@@ -126,7 +128,7 @@ class SEOContentGenerator:
                 "@context": "https://schema.org",
                 "@type": "WebSite",
                 "name": "MeetSpot",
-                "url": base_url + "/",
+                "url": BASE_URL + "/",
                 "inLanguage": ["zh-CN", "en"],
                 "alternateName": "MeetSpot 聚点",
             }
@@ -135,8 +137,8 @@ class SEOContentGenerator:
                 "@context": "https://schema.org",
                 "@type": "Organization",
                 "name": "MeetSpot",
-                "url": base_url,
-                "logo": base_url + "/public/favicon.svg",
+                "url": BASE_URL,
+                "logo": BASE_URL + "/public/favicon.svg",
                 "contactPoint": [
                     {
                         "@type": "ContactPoint",
@@ -228,7 +230,7 @@ class SEOContentGenerator:
                         "@type": "ListItem",
                         "position": idx + 1,
                         "name": item["name"],
-                        "item": f"{base_url}{item['url']}",
+                        "item": f"{BASE_URL}{item['url']}",
                     }
                     for idx, item in enumerate(items)
                 ],
@@ -270,7 +272,7 @@ class SEOContentGenerator:
                             "item3_desc",
                             "AI-powered spherical geometry midpoint calculation, mathematically fair for all participants",
                         ),
-                        "url": base_url + "/",
+                        "url": BASE_URL + "/",
                     },
                 ],
             }

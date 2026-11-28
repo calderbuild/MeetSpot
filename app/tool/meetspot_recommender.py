@@ -13,6 +13,7 @@ import aiofiles
 import aiohttp
 from pydantic import Field
 
+from app.seo_content import BASE_URL, seo_content_generator
 from app.logger import logger
 from app.i18n import get_translations
 from app.tool.base import BaseTool, ToolResult
@@ -3175,10 +3176,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         }
         schema_graph: List[Dict] = []
         try:
-            from api.services.seo_content import SEOContentGenerator
-
-            seo_generator = SEOContentGenerator()
-            meta_tags = seo_generator.generate_meta_tags(
+            meta_tags = seo_content_generator.generate_meta_tags(
                 "recommendation",
                 {
                     "city": city_name,
@@ -3189,7 +3187,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             )
             schema_graph = []
             for place in places[:3]:
-                schema_obj = seo_generator.generate_schema_org(
+                schema_obj = seo_content_generator.generate_schema_org(
                     "local_business", self._format_schema_payload(place, city_name)
                 )
                 if schema_obj:
@@ -3219,7 +3217,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 ensure_ascii=False,
                 indent=2,
             )
-        canonical_url = "https://meetspot-irq2.onrender.com/"
+        canonical_url = f"{BASE_URL}/"
         schema_script = ""
         if schema_block:
             schema_script = (
@@ -3884,7 +3882,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
     <meta property="og:title" content="{meta_title}">
     <meta property="og:description" content="{meta_description}">
     <meta property="og:url" content="{canonical_url}">
-    <meta property="og:image" content="https://meetspot-irq2.onrender.com/static/og-image.jpg">
+    <meta property="og:image" content="{BASE_URL}/static/og-image.jpg">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{meta_title}">
     <meta name="twitter:description" content="{meta_description}">

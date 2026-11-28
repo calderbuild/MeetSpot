@@ -13,14 +13,12 @@ from fastapi.templating import Jinja2Templates
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from api.services.seo_content import seo_content_generator as seo_generator
+from app.seo_content import BASE_URL, seo_content_generator as seo_generator
 from app.i18n import get_translations
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 limiter = Limiter(key_func=get_remote_address)
-
-BASE_URL = "https://meetspot-irq2.onrender.com"
 
 
 def _common_context(request: Request, lang: str = "zh") -> dict:
@@ -28,6 +26,7 @@ def _common_context(request: Request, lang: str = "zh") -> dict:
     t = get_translations(lang)
     return {
         "request": request,
+        "site_url": BASE_URL,
         "baidu_tongji_id": os.getenv("BAIDU_TONGJI_ID", ""),
         "ga4_measurement_id": os.getenv("GA4_MEASUREMENT_ID", ""),
         "t": t,
