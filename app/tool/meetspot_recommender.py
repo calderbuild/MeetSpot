@@ -151,106 +151,8 @@ class CafeRecommender(BaseTool):
             return RecommendationResult(output="推荐失败: 高德地图API密钥未配置。")
 
         try:
-            coordinates = []
-            location_info = []
-            geocode_results = []  # 存储原始 geocode 结果用于后续分析
-            failed_locations: List[str] = []
-
-            # 检查是否有预解析坐标（来自前端 Autocomplete 选择）
-            if pre_resolved_coords and len(pre_resolved_coords) == len(locations):
-                logger.info(
-                    f"使用前端预解析坐标，跳过 geocoding: {len(pre_resolved_coords)} 个地点"
-                )
-                for i, coord in enumerate(pre_resolved_coords):
-                    coordinates.append((coord["lng"], coord["lat"]))
-                    location_info.append(
-                        {
-                            "name": locations[i],
-                            "formatted_address": coord.get("address", locations[i]),
-                            "location": f"{coord['lng']},{coord['lat']}",
-                            "lng": coord["lng"],
-                            "lat": coord["lat"],
-                            "city": coord.get("city", ""),
-                        }
-                    )
-                    geocode_results.append(
-                        {
-                            "original_location": locations[i],
-                            "result": {
-                                "formatted_address": coord.get("address", locations[i]),
-                                "location": f"{coord['lng']},{coord['lat']}",
-                                "city": coord.get("city", ""),
-                            },
-                        }
-                    )
-            else:
-                # 原有的 geocoding 逻辑
-                # 并行地理编码 - 大幅提升性能
-                async def geocode_with_delay(location: str, index: int):
-                    """带轻微延迟的地理编码，避免API限流"""
-                    if index > 0:
-                        await asyncio.sleep(
-                            0.05 * index
-                        )  # 50ms递增延迟，比原来的500ms快10倍
-                    return await self.geocode(location)
-
-                # 使用 asyncio.gather 并行执行所有地理编码请求
-                geocode_tasks = [
-                    geocode_with_delay(loc, i) for i, loc in enumerate(locations)
-                ]
-                geocode_raw_results = await asyncio.gather(
-                    *geocode_tasks, return_exceptions=True
-                )
-
-                # 处理结果并检查错误
-                for i, (location, result) in enumerate(
-                    zip(locations, geocode_raw_results)
-                ):
-                    if isinstance(result, Exception):
-                        logger.error(f"地理编码异常: {location} - {result}")
-                        result = None
-
-                    if not result:
-                        # 单个地址失败不中止整个请求，先记录，继续解析其余地址
-                        failed_locations.append(location)
-                        logger.warning(f"地址解析失败: {location}")
-                        continue
-
-                    geocode_results.append(
-                        {"original_location": location, "result": result}
-                    )
-
-                if failed_locations and geocode_results:
-                    logger.warning(
-                        f"部分地址解析失败，基于其余 {len(geocode_results)} 个地点继续推荐: {failed_locations}"
-                    )
-
-                # 智能城市推断：检测是否有地点被解析到完全不同的城市
-                if len(geocode_results) > 1:
-                    city_hint = self._extract_city_hint(locations)
-                    geocode_results = await self._smart_city_inference(
-                        locations, geocode_results, city_hint
-                    )
-
-                # 处理最终的 geocode 结果
-                for item in geocode_results:
-                    geocode_result = item["result"]
-                    location = item["original_location"]
-                    lng, lat = geocode_result["location"].split(",")
-                    coordinates.append((float(lng), float(lat)))
-                    location_info.append(
-                        {
-                            "name": location,
-                            "formatted_address": geocode_result.get(
-                                "formatted_address", location
-                            ),
-                            "location": geocode_result["location"],
-                            "lng": float(lng),
-                            "lat": float(lat),
-                            "city": geocode_result.get("city", ""),
-                        }
-                    )
-
+            location_info, failed_locations = await self._resolve_locations(locations, pre_resolved_coords)
+            coordinates = [(loc["lng"], loc["lat"]) for loc in location_info]
             if not coordinates:
                 error_msg = "❌ 未能解析任何有效的地点位置。\n\n"
                 error_msg += "🔍 **解析失败的地址：**\n"
@@ -332,122 +234,10 @@ class CafeRecommender(BaseTool):
                     price_level_max=PRICE_LEVEL_MAX.get(price_range),
                 )
 
-            # 处理多个关键词的搜索
-            keywords_list = [kw.strip() for kw in keywords.split() if kw.strip()]
-
-            searched_places = []
-
-            # 有口味排序结果时，候选直接来自 Qloo（已按最不满意的人排好），不再搜 Google
-            if taste:
-                searched_places = taste["ranked"]
-            # 如果有多个关键词，使用并发搜索提高性能
-            elif len(keywords_list) > 1:
-                logger.info(f"多场景并发搜索: {keywords_list}")
-
-                # 创建并发搜索任务
-                async def search_keyword(keyword):
-                    logger.info(f"开始搜索场景: '{keyword}'")
-                    places = await self.search_pois(
-                        f"{center_point[0]},{center_point[1]}",
-                        keyword,
-                        radius=5000,
-                        types="",
-                    )
-                    if places:
-                        # 为每个场所添加来源标记
-                        for place in places:
-                            place["_source_keyword"] = keyword
-                        logger.info(f"'{keyword}' 找到 {len(places)} 个结果")
-                        return places
-                    else:
-                        logger.info(f"'{keyword}' 未找到结果")
-                        return []
-
-                # 并发执行所有搜索
-                tasks = [search_keyword(keyword) for keyword in keywords_list]
-                results = await asyncio.gather(*tasks, return_exceptions=True)
-
-                # 合并结果
-                all_places = []
-                for i, result in enumerate(results):
-                    if isinstance(result, Exception):
-                        logger.error(f"搜索 '{keywords_list[i]}' 时出错: {result}")
-                    elif result:
-                        all_places.extend(result)
-
-                # 去重（基于场所名称和坐标位置，更宽松的去重策略）
-                seen = set()
-                unique_places = []
-                for place in all_places:
-                    # 使用名称和坐标进行去重，而不是地址（地址可能格式不同）
-                    location = place.get("location", "")
-                    name = place.get("name", "")
-                    identifier = f"{name}_{location}"
-
-                    if identifier not in seen:
-                        seen.add(identifier)
-                        unique_places.append(place)
-
-                searched_places = unique_places
-                logger.info(f"多场景搜索完成，去重后共 {len(searched_places)} 个结果")
-            else:
-                # 单个关键词的传统搜索
-                searched_places = await self.search_pois(
-                    f"{center_point[0]},{center_point[1]}",
-                    keywords,
-                    radius=5000,
-                    types=place_type,
-                )
-
-            # Fallback机制：确保始终有推荐结果
-            fallback_used = False
-            fallback_keyword = None
-
-            if not searched_places:
-                logger.info(
-                    f"使用 keywords '{keywords}' 和 types '{place_type}' 未找到结果，尝试仅使用 keywords 进行搜索。"
-                )
-                searched_places = await self.search_pois(
-                    f"{center_point[0]},{center_point[1]}",
-                    keywords,
-                    radius=5000,
-                    types="",
-                )
-
-            # 如果仍无结果，启用 Fallback 搜索
-            if not searched_places:
-                logger.info(f"'{keywords}' 无结果，启用 Fallback 搜索机制")
-                fallback_categories = ["餐厅", "咖啡馆", "商场", "美食"]
-
-                for fallback_kw in fallback_categories:
-                    if fallback_kw != keywords:  # 避免重复搜索
-                        searched_places = await self.search_pois(
-                            f"{center_point[0]},{center_point[1]}",
-                            fallback_kw,
-                            radius=5000,
-                            types="",
-                        )
-                        if searched_places:
-                            fallback_used = True
-                            fallback_keyword = fallback_kw
-                            logger.info(
-                                f"Fallback 成功：使用 '{fallback_kw}' 找到 {len(searched_places)} 个结果"
-                            )
-                            break
-
-            # 如果 Fallback 也失败，扩大搜索半径到不限制（API最大50km）
-            if not searched_places:
-                logger.info("Fallback 类别无结果，尝试不限距离搜索")
-                searched_places = await self.search_pois(
-                    f"{center_point[0]},{center_point[1]}",
-                    "餐厅",
-                    radius=50000,
-                    types="",
-                )
-                if searched_places:
-                    fallback_used = True
-                    fallback_keyword = "餐厅（扩大范围）"
-                    logger.info(f"扩大范围搜索成功：找到 {len(searched_places)} 个结果")
+            searched_places, fallback_keyword = await self._discover_places(
+                center_point, keywords, place_type, taste
+            )
+            fallback_used = fallback_keyword is not None
 
             # 如果所有尝试都失败，返回错误（极端情况）
             if not searched_places:
@@ -531,6 +321,138 @@ class CafeRecommender(BaseTool):
         except Exception as e:
             logger.exception(f"场所推荐过程中发生错误: {str(e)}")
             return RecommendationResult(output=f"推荐失败: {str(e)}")
+
+    async def _resolve_locations(
+        self, locations: List[str], pre_resolved_coords: Optional[List[dict]]
+    ) -> Tuple[List[Dict], List[str]]:
+        location_info = []
+        if pre_resolved_coords and len(pre_resolved_coords) == len(locations):
+            for i, coord in enumerate(pre_resolved_coords):
+                location_info.append(
+                    {
+                        "name": locations[i],
+                        "formatted_address": coord.get("address", locations[i]),
+                        "location": f"{coord['lng']},{coord['lat']}",
+                        "lng": coord["lng"],
+                        "lat": coord["lat"],
+                        "city": coord.get("city", ""),
+                    }
+                )
+            return location_info, []
+
+        geocode_results = []
+        failed_locations = []
+        # 原有的 geocoding 逻辑
+        # 并行地理编码 - 大幅提升性能
+        async def geocode_with_delay(location: str, index: int):
+            """带轻微延迟的地理编码，避免API限流"""
+            if index > 0:
+                await asyncio.sleep(
+                    0.05 * index
+                )  # 50ms递增延迟，比原来的500ms快10倍
+            return await self.geocode(location)
+
+        # 使用 asyncio.gather 并行执行所有地理编码请求
+        geocode_tasks = [
+            geocode_with_delay(loc, i) for i, loc in enumerate(locations)
+        ]
+        geocode_raw_results = await asyncio.gather(
+            *geocode_tasks, return_exceptions=True
+        )
+
+        # 处理结果并检查错误
+        for i, (location, result) in enumerate(
+            zip(locations, geocode_raw_results)
+        ):
+            if isinstance(result, Exception):
+                logger.error(f"地理编码异常: {location} - {result}")
+                result = None
+
+            if not result:
+                # 单个地址失败不中止整个请求，先记录，继续解析其余地址
+                failed_locations.append(location)
+                logger.warning(f"地址解析失败: {location}")
+                continue
+
+            geocode_results.append(
+                {"original_location": location, "result": result}
+            )
+
+        if failed_locations and geocode_results:
+            logger.warning(
+                f"部分地址解析失败，基于其余 {len(geocode_results)} 个地点继续推荐: {failed_locations}"
+            )
+
+        # 智能城市推断：检测是否有地点被解析到完全不同的城市
+        if len(geocode_results) > 1:
+            city_hint = self._extract_city_hint(locations)
+            geocode_results = await self._smart_city_inference(
+                locations, geocode_results, city_hint
+            )
+
+        # 处理最终的 geocode 结果
+        for item in geocode_results:
+            geocode_result = item["result"]
+            location = item["original_location"]
+            lng, lat = geocode_result["location"].split(",")
+            location_info.append(
+                {
+                    "name": location,
+                    "formatted_address": geocode_result.get(
+                        "formatted_address", location
+                    ),
+                    "location": geocode_result["location"],
+                    "lng": float(lng),
+                    "lat": float(lat),
+                    "city": geocode_result.get("city", ""),
+                }
+            )
+
+        return location_info, failed_locations
+
+    async def _discover_places(
+        self, center_point: Tuple[float, float], keywords: str, place_type: str,
+        taste: Optional[Dict],
+    ) -> Tuple[List[Dict], Optional[str]]:
+        location = f"{center_point[0]},{center_point[1]}"
+        terms = keywords.split()
+        if taste:
+            places = taste["ranked"]
+        elif len(terms) > 1:
+            places = await self._search_by_keywords(location, terms)
+        else:
+            places = await self.search_pois(location, keywords, radius=5000, types=place_type)
+        if not places:
+            places = await self.search_pois(location, keywords, radius=5000)
+        if places:
+            return places, None
+
+        for category in ("餐厅", "咖啡馆", "商场", "美食"):
+            if category != keywords:
+                places = await self.search_pois(location, category, radius=5000)
+                if places:
+                    return places, category
+        places = await self.search_pois(location, "餐厅", radius=50000)
+        return places, "餐厅（扩大范围）" if places else None
+
+    async def _search_by_keywords(self, location: str, terms: List[str]) -> List[Dict]:
+        batches = await asyncio.gather(
+            *(self.search_pois(location, term, radius=5000) for term in terms),
+            return_exceptions=True,
+        )
+        places = {}
+        for term, batch in zip(terms, batches):
+            if isinstance(batch, BaseException):
+                if isinstance(batch, asyncio.CancelledError):
+                    raise batch
+                logger.error(f"搜索 '{term}' 时出错: {batch}")
+                continue
+            for place in batch or []:
+                key = (place.get("name", ""), place.get("location", ""))
+                if key not in places:
+                    place["_source_keyword"] = term
+                    places[key] = place
+        return list(places.values())
 
     def _enhance_address(self, address: str) -> str:
         """对输入地址做轻量增强，减少歧义。
