@@ -6,6 +6,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Dict, List
 
 from app.tool.base import BaseTool, ToolResult
+from app.geography import distance_meters, geographic_center
 from app.logger import logger
 
 
@@ -141,26 +142,24 @@ class CalculateCenterTool(_RecommendationTool):
             if not coordinates or len(coordinates) < 2:
                 return BaseTool.fail_response("至少需要2个坐标点来计算中心")
 
-            recommender = self.recommender
-
             # 转换为 (lng, lat) 元组列表
             coord_tuples = [(c["lng"], c["lat"]) for c in coordinates]
 
             if use_smart_algorithm:
                 # 使用智能中心点算法
-                center, evaluation_details = await recommender._calculate_smart_center(
+                center, evaluation_details = await self.recommender._calculate_smart_center(
                     coord_tuples, keywords
                 )
                 logger.info(f"智能中心点算法完成，最优中心: {center}")
             else:
                 # 使用简单几何中心
-                center = recommender._calculate_center_point(coord_tuples)
+                center = geographic_center(coord_tuples)
                 evaluation_details = {"algorithm": "geometric_center"}
 
             # 计算每个点到中心的距离
             distances = []
             for c in coordinates:
-                dist = recommender._calculate_distance(center, (c["lng"], c["lat"]))
+                dist = distance_meters(center, (c["lng"], c["lat"]))
                 distances.append({
                     "name": c.get("name", f"({c['lng']:.4f}, {c['lat']:.4f})"),
                     "distance_to_center": round(dist, 0)
@@ -261,7 +260,7 @@ class SearchPOITool(_RecommendationTool):
                 lng, lat = location.split(",") if location else (0, 0)
 
                 # 计算到中心的距离
-                distance = recommender._calculate_distance(
+                distance = distance_meters(
                     (center_lng, center_lat),
                     (float(lng), float(lat))
                 ) if location else 0

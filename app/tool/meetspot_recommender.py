@@ -14,6 +14,7 @@ import aiohttp
 from pydantic import Field
 
 from app.seo_content import BASE_URL, seo_content_generator
+from app.geography import candidate_grid, distance_meters, geographic_center
 from app.logger import logger
 from app.i18n import get_translations
 from app.tool.base import BaseTool, ToolResult
@@ -949,7 +950,7 @@ class CafeRecommender(BaseTool):
             # 热力只依赖几何中心，和通勤核验（Google Routes）并发跑
             heat_task = (
                 asyncio.ensure_future(
-                    qloo_group_heat(self._calculate_center_point(coordinates), people)
+                    qloo_group_heat(geographic_center(coordinates), people)
                 )
                 if people
                 else None
@@ -970,7 +971,7 @@ class CafeRecommender(BaseTool):
                     participant_names=participant_names,
                 )
             else:
-                center_point = self._calculate_center_point(coordinates)
+                center_point = geographic_center(coordinates)
             fair_heat: Dict[str, Dict] = await heat_task if heat_task else {}
             if fair_heat and center_evaluation:
                 center_point = self._prefer_taste_heat(
@@ -1576,7 +1577,7 @@ class CafeRecommender(BaseTool):
         if len(cities) <= 2:
             if (
                 len(coords) == 2
-                and self._calculate_distance(coords[0], coords[1]) > 300000
+                and distance_meters(coords[0], coords[1]) > 300000
             ):
                 return geocode_results
 
@@ -1595,7 +1596,7 @@ class CafeRecommender(BaseTool):
             if len(coords) > 1:
                 other_coords = [c for j, c in enumerate(coords) if j != i]
                 avg_distance = sum(
-                    self._calculate_distance(coords[i], c) for c in other_coords
+                    distance_meters(coords[i], c) for c in other_coords
                 ) / len(other_coords)
 
                 # 如果当前地点距离其他地点平均超过100公里，且城市不同，尝试重新解析
@@ -1616,7 +1617,7 @@ class CafeRecommender(BaseTool):
                         new_coord = (float(new_lng), float(new_lat))
                         # 检查新结果是否更合理（距离其他地点更近）
                         new_avg_distance = sum(
-                            self._calculate_distance(new_coord, c) for c in other_coords
+                            distance_meters(new_coord, c) for c in other_coords
                         ) / len(other_coords)
 
                         if new_avg_distance < avg_distance:
@@ -1631,45 +1632,6 @@ class CafeRecommender(BaseTool):
             updated_results.append(item)
 
         return updated_results
-
-    def _calculate_center_point(
-        self, coordinates: List[Tuple[float, float]]
-    ) -> Tuple[float, float]:
-        """计算多个坐标点的中心点（使用球面几何）"""
-        if not coordinates:
-            raise ValueError("至少需要一个坐标来计算中心点。")
-
-        if len(coordinates) == 1:
-            return coordinates[0]
-
-        # 对于两个点，使用球面中点计算
-        if len(coordinates) == 2:
-            lat1, lng1 = (
-                math.radians(coordinates[0][1]),
-                math.radians(coordinates[0][0]),
-            )
-            lat2, lng2 = (
-                math.radians(coordinates[1][1]),
-                math.radians(coordinates[1][0]),
-            )
-
-            dLng = lng2 - lng1
-
-            Bx = math.cos(lat2) * math.cos(dLng)
-            By = math.cos(lat2) * math.sin(dLng)
-
-            lat3 = math.atan2(
-                math.sin(lat1) + math.sin(lat2),
-                math.sqrt((math.cos(lat1) + Bx) * (math.cos(lat1) + Bx) + By * By),
-            )
-            lng3 = lng1 + math.atan2(By, math.cos(lat1) + Bx)
-
-            return (math.degrees(lng3), math.degrees(lat3))
-
-        # 对于多个点，使用简单平均（可以进一步优化）
-        avg_lng = sum(lng for lng, _ in coordinates) / len(coordinates)
-        avg_lat = sum(lat for _, lat in coordinates) / len(coordinates)
-        return (avg_lng, avg_lat)
 
     async def _calculate_smart_center(
         self,
@@ -1702,12 +1664,12 @@ class CafeRecommender(BaseTool):
         logger.info("使用智能中心点算法")
 
         # 1. 计算几何中心
-        geo_center = self._calculate_center_point(coordinates)
+        geo_center = geographic_center(coordinates)
         logger.info(f"几何中心: {geo_center}")
 
         # 2. 生成候选点网格（在几何中心周围 1.5km 范围内）
         # grid_size=1 即 3x3 网格，减少候选数，避免高德 QPS 超限
-        candidates = self._generate_candidate_points(
+        candidates = candidate_grid(
             geo_center, radius_km=1.5, grid_size=1
         )
         candidates.insert(0, geo_center)  # 几何中心作为第一个候选
@@ -1885,37 +1847,6 @@ class CafeRecommender(BaseTool):
             "winner_index": winner_index,
         }
 
-    def _generate_candidate_points(
-        self, center: Tuple[float, float], radius_km: float = 1.5, grid_size: int = 3
-    ) -> List[Tuple[float, float]]:
-        """在中心点周围生成候选点网格
-
-        Args:
-            center: 中心点坐标 (lng, lat)
-            radius_km: 搜索半径（公里）
-            grid_size: 网格大小（每边的点数，不含中心）
-        """
-        candidates = []
-        lng, lat = center
-
-        # 经纬度偏移量（粗略计算）
-        # 纬度1度 ≈ 111km，经度1度 ≈ 111km * cos(lat)
-        lat_offset = radius_km / 111.0
-        lng_offset = radius_km / (111.0 * math.cos(math.radians(lat)))
-
-        step_lat = lat_offset / grid_size
-        step_lng = lng_offset / grid_size
-
-        for i in range(-grid_size, grid_size + 1):
-            for j in range(-grid_size, grid_size + 1):
-                if i == 0 and j == 0:
-                    continue  # 跳过中心点
-                new_lng = lng + j * step_lng
-                new_lat = lat + i * step_lat
-                candidates.append((new_lng, new_lat))
-
-        return candidates
-
     async def _evaluate_center_candidate(
         self,
         candidate: Tuple[float, float],
@@ -1980,7 +1911,7 @@ class CafeRecommender(BaseTool):
         # 3. 公平性评分（30分）
         distances = []
         for coord in participant_coords:
-            dist = self._calculate_distance(candidate, coord)
+            dist = distance_meters(candidate, coord)
             distances.append(dist)
 
         max_distance = max(distances) if distances else 0
@@ -2146,7 +2077,7 @@ class CafeRecommender(BaseTool):
         except (ValueError, TypeError):
             return 0, float("inf")
 
-        distance = self._calculate_distance(center_point, (place_lng, place_lat))
+        distance = distance_meters(center_point, (place_lng, place_lat))
         place["_distance"] = distance
 
         # 非线性衰减：500米内满分，之后快速衰减
@@ -2869,7 +2800,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                         # Fallback to separate fields
                         place_lng = float(p.get("lng", 0))
                         place_lat = float(p.get("lat", 0))
-                    dist = self._calculate_distance(
+                    dist = distance_meters(
                         center_point, (place_lng, place_lat)
                     )
                     if dist <= max_distance:
@@ -3023,15 +2954,6 @@ Return exactly 3 travel and parking suggestions as a JSON array:
                 )
 
             return ranked_places[:6]  # 单场景增加到6个
-
-    def _calculate_distance(
-        self, point1: Tuple[float, float], point2: Tuple[float, float]
-    ) -> float:
-        lng1, lat1 = point1
-        lng2, lat2 = point2
-        x = (lng2 - lng1) * 85000
-        y = (lat2 - lat1) * 111000
-        return math.sqrt(x * x + y * y)
 
     def _cleanup_old_html_files(self, directory: str, max_files: int = 50):
         """清理旧的 HTML 文件，保留最新的 max_files 个"""
@@ -3282,7 +3204,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
         location_distance_html = ""
         for loc in locations:
             distance = (
-                self._calculate_distance(center_point, (loc["lng"], loc["lat"])) / 1000
+                distance_meters(center_point, (loc["lng"], loc["lat"])) / 1000
             )
             distance_line = (
                 self._result_text(
@@ -3436,7 +3358,7 @@ Return exactly 3 travel and parking suggestions as a JSON array:
             map_link_coords = ""
             if lng_str and lat_str:
                 lng, lat = float(lng_str), float(lat_str)
-                distance = self._calculate_distance(center_point, (lng, lat))
+                distance = distance_meters(center_point, (lng, lat))
                 distance_text = (
                     f"{distance / 1000:.1f} km"
                     if language == "en"

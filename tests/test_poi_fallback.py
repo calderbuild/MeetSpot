@@ -1,6 +1,7 @@
 import asyncio
 import math
 
+from app.geography import geographic_center
 from app.tool.meetspot_recommender import CafeRecommender
 
 
@@ -139,9 +140,7 @@ def test_multi_keyword_search_merges_results(monkeypatch):
 
 
 def test_center_point_midpoint():
-    recommender = CafeRecommender(api_key="test-key")
-
-    center = recommender._calculate_center_point([(0.0, 0.0), (2.0, 0.0)])
+    center = geographic_center([(0.0, 0.0), (2.0, 0.0)])
 
     assert math.isclose(center[0], 1.0, abs_tol=1e-6)
     assert math.isclose(center[1], 0.0, abs_tol=1e-6)
