@@ -5,7 +5,7 @@ from openai import (APIError, AsyncAzureOpenAI, AsyncOpenAI,
                     AuthenticationError, OpenAIError, RateLimitError)
 from openai.types.chat import ChatCompletion
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
-from tenacity import (retry, retry_if_exception_type, stop_after_attempt,
+from tenacity import (retry, retry_if_exception_type, retry_if_not_exception_type, stop_after_attempt,
                       wait_random_exponential)
 
 from app.config import LLMSettings, config
@@ -48,6 +48,14 @@ def apply_gemini_compat_params(
     if not effort or effort == "none":
         out["reasoning_effort"] = "low" if is_gemini4 else "minimal"
     return out
+
+
+# Local budget rejections cannot succeed on retry. Cancellation must propagate.
+_retry_model_request = retry(
+    wait=wait_random_exponential(min=1, max=60),
+    stop=stop_after_attempt(6),
+    retry=retry_if_exception_type(Exception) & retry_if_not_exception_type(TokenLimitExceeded),
+)
 
 
 class TokenCounter:
@@ -242,9 +250,7 @@ class LLM:
 
     def count_tokens(self, text: str) -> int:
         """Estimate the number of tokens in a text using UTF-8 byte length."""
-        if not text:
-            return 0
-        return len(text.encode("utf-8")) // 3
+        return self.token_counter.count_text(text)
 
     def count_message_tokens(self, messages: List[dict]) -> int:
         return self.token_counter.count_message_tokens(messages)
@@ -311,6 +317,7 @@ class LLM:
                 message = message.to_dict()
 
             if isinstance(message, dict):
+                message = message.copy()
                 # If message is a dict, ensure it has required fields
                 if "role" not in message:
                     raise ValueError("Message dict must contain 'role' field")
@@ -365,13 +372,7 @@ class LLM:
 
         return formatted_messages
 
-    @retry(
-        wait=wait_random_exponential(min=1, max=60),
-        stop=stop_after_attempt(6),
-        retry=retry_if_exception_type(
-            (OpenAIError, Exception, ValueError)
-        ),  # Don't retry TokenLimitExceeded
-    )
+    @_retry_model_request
     async def ask(
         self,
         messages: List[Union[dict, Message]],
@@ -528,13 +529,7 @@ class LLM:
             logger.exception("Unexpected error in ask")
             raise
 
-    @retry(
-        wait=wait_random_exponential(min=1, max=60),
-        stop=stop_after_attempt(6),
-        retry=retry_if_exception_type(
-            (OpenAIError, Exception, ValueError)
-        ),  # Don't retry TokenLimitExceeded
-    )
+    @_retry_model_request
     async def ask_with_images(
         self,
         messages: List[Union[dict, Message]],
@@ -587,7 +582,7 @@ class LLM:
             multimodal_content = (
                 [{"type": "text", "text": content}]
                 if isinstance(content, str)
-                else content if isinstance(content, list) else []
+                else list(content) if isinstance(content, list) else []
             )
 
             # Add images to content
@@ -691,13 +686,7 @@ class LLM:
             logger.error(f"Unexpected error in ask_with_images: {e}")
             raise
 
-    @retry(
-        wait=wait_random_exponential(min=1, max=60),
-        stop=stop_after_attempt(6),
-        retry=retry_if_exception_type(
-            (OpenAIError, Exception, ValueError)
-        ),  # Don't retry TokenLimitExceeded
-    )
+    @_retry_model_request
     async def ask_tool(
         self,
         messages: List[Union[dict, Message]],
