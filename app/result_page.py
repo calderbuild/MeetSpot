@@ -11,11 +11,15 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import aiofiles
+from functools import partial
+
+from jinja2.utils import htmlsafe_json_dumps
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from app import recommendation_ai
 from app.cities import city_for_locations
 from app.config import config
+from app.i18n import get_translations
 from app.geography import distance_meters
 from app.logger import logger
 from app.map_config import amap_browser_config
@@ -34,6 +38,7 @@ _templates = Environment(
     undefined=StrictUndefined,
     keep_trailing_newline=True,
 )
+_templates.filters["js_string"] = partial(htmlsafe_json_dumps, ensure_ascii=False)
 _templates.policies["json.dumps_kwargs"] = {"sort_keys": False}
 
 
@@ -567,326 +572,17 @@ class ResultPage:
                 "\n    </script>"
             )
 
-        result_css = _templates.get_template("result.css").render()
-        html_content = f"""<!DOCTYPE html>
-<html lang="{lang_attr}">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{meta_title}</title>
-    <meta name="description" content="{meta_description}">
-    <meta name="keywords" content="{meta_keywords}">
-    <link rel="canonical" href="{canonical_url}">
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="{meta_title}">
-    <meta property="og:description" content="{meta_description}">
-    <meta property="og:url" content="{canonical_url}">
-    <meta property="og:image" content="{BASE_URL}/static/og-image.jpg">
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="{meta_title}">
-    <meta name="twitter:description" content="{meta_description}">
-
-    <!-- MeetSpot Urban Navigator Theme Fonts - Distinctive Typography -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
-
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.0.9/css/boxicons.min.css">
-
-    <!-- Modern UI Components -->
-    <link rel="stylesheet" href="/public/css/components.css">
-
-    {schema_script}{analytics_script}
-    <style>
-        {dynamic_style} /* Inject dynamic theme colors here */
-
-{result_css}
-    </style>
-</head>
-<body>
-    <nav style="background:#001524;padding:10px 20px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:1000;">
-        <a href="{
-            "/en/" if language == "en" else "/"
-        }" style="color:white;text-decoration:none;font-family:'Outfit',sans-serif;font-weight:700;font-size:1.1rem;">MeetSpot</a>
-        <div style="display:flex;gap:16px;align-items:center;">
-            <a href="/public/meetspot_finder.html" style="color:#06D6A0;text-decoration:none;font-size:0.9rem;">{
-            result_text(language, "result.nav.research", "Search Again")
-            if language == "en"
-            else "重新搜索"
-        }</a>
-            <button onclick="navigator.clipboard.writeText(location.href).then(function(){{this.textContent='{
-            result_text(language, "result.nav.copied", "Copied!")
-            if language == "en"
-            else "已复制!"
-        }'}}.bind(this))" data-track="result_share" data-track-label="copy_link" style="background:#FF6B35;color:white;border:none;padding:6px 14px;border-radius:8px;cursor:pointer;font-size:0.85rem;">{
-            result_text(language, "result.nav.copy_link", "Copy Link")
-            if language == "en"
-            else "复制链接"
-        }</button>
-        </div>
-    </nav>
-    <header>
-        <div class="container">
-            <div class="header-logo">
-                <i class='bx {cfg["icon_header"]} coffee-icon'></i>{cfg["topic"]}
-            </div>
-            <div class="header-subtitle">{
-            result_text(
-                language,
-                "result.header.subtitle",
-                "Best meeting {venues} selected for your group",
-                venues=cfg["noun_plural"],
-            )
-            if language == "en"
-            else f"为您找到的最佳会面{cfg['noun_plural']}"
-        }</div>
-        </div>
-    </header>
-
-    {
-            f'''<div class="fallback-notice">
-        <i class="bx bx-info-circle"></i>
-        <span class="fallback-notice-text">
-            {result_text(language, "result.fallback.message", 'We could not find "{keyword}", so we recommended nearby <span class="fallback-notice-keyword">{fallback}</span> instead.', keyword=translate_keyword_label(self.keywords, language), fallback=translate_keyword_label(self.fallback_keyword, language)) if language == "en" else f'未找到「{self.keywords}」相关场所，已为您推荐附近的「<span class="fallback-notice-keyword">{self.fallback_keyword}</span>」'}
-        </span>
-    </div>'''
-            if self.fallback_used and self.fallback_keyword
-            else ""
-        }
-
-    {self.skipped_notice}
-
-    <div class="container main-content">
-        <div class="card glass-card">
-            <h2 class="section-title"><i class='bx bx-info-circle'></i>{
-            result_text(
-                language, "result.summary.title", "Recommendation Summary"
-            )
-            if language == "en"
-            else "推荐摘要"
-        }</h2>
-            <div class="summary-card">
-                <div class="summary-item">
-                    <div class="summary-label">{
-            result_text(language, "result.summary.participants", "Participants")
-            if language == "en"
-            else "参与地点数"
-        }</div>
-                    <div class="summary-value">{
-            result_text(
-                language,
-                "result.summary.participants_value",
-                "{count} locations",
-                count=len(self.locations),
-            )
-            if language == "en"
-            else f"{len(self.locations)} 个地点"
-        }</div>
-                </div>
-                <div class="summary-item">
-                    <div class="summary-label">{
-            result_text(
-                language,
-                "result.summary.recommendations",
-                "Recommended {venues}",
-                venues=cfg["noun_plural"],
-            )
-            if language == "en"
-            else f"推荐{cfg['noun_plural']}数"
-        }</div>
-                    <div class="summary-value">{
-            result_text(
-                language,
-                "result.summary.recommendations_value",
-                "{count} {venues}",
-                count=len(self.places),
-                venues=cfg["noun_plural"],
-            )
-            if language == "en"
-            else f"{len(self.places)} 家{cfg['noun_plural']}"
-        }</div>
-                </div>
-                <div class="summary-item">
-                    <div class="summary-label">{
-            result_text(
-                language, "result.summary.requirements", "Special Requirements"
-            )
-            if language == "en"
-            else "特殊需求"
-        }</div>
-                    <div class="summary-value">{
-            self.user_requirements
-            or (
-                result_text(
-                    language, "result.summary.none", "No special requirements"
-                )
-                if language == "en"
-                else "无特殊需求"
-            )
-        }</div>
-                </div>
-            </div>
-        </div>
-        {search_process_html}
-        <div class="card glass-card">
-            <h2 class="section-title"><i class='bx bx-map-pin'></i>{
-            result_text(
-                language, "result.section.locations", "Participant Locations"
-            )
-            if language == "en"
-            else "地点信息"
-        }</h2>
-            <table class="location-table">
-                <thead><tr><th>{
-            result_text(language, "result.table.index", "#")
-            if language == "en"
-            else "序号"
-        }</th><th>{
-            result_text(language, "result.table.name", "Location")
-            if language == "en"
-            else "地点名称"
-        }</th><th>{
-            result_text(language, "result.table.address", "Address")
-            if language == "en"
-            else "详细地址"
-        }</th></tr></thead>
-                <tbody>{location_rows_html}</tbody>
-            </table>
-        </div>
-        <div class="card glass-card">
-            <h2 class="section-title"><i class='bx bx-map-alt'></i>{
-            result_text(language, "result.section.map", "Map Overview")
-            if language == "en"
-            else "地图展示"
-        }</h2>
-            <div class="map-container">
-                <div id="map"></div>
-                <div class="map-legend">
-                    <div class="legend-item"><div class="legend-color legend-center"></div><span>{
-            result_text(language, "result.map.best_point", "Best Meeting Point")
-            if language == "en"
-            else "最佳会面点"
-        }</span></div>
-                    <div class="legend-item"><div class="legend-color legend-location"></div><span>{
-            result_text(language, "result.map.locations", "Participant Locations")
-            if language == "en"
-            else "所在地点"
-        }</span></div>
-                    <div class="legend-item"><div class="legend-color legend-place"></div><span>{
-            cfg["map_legend"]
-        }</span></div>{
-            '<div class="legend-item"><div class="legend-color legend-taste"></div><span>Shared taste (Qloo)</span></div>'
-            if self.heat_cells
-            else ""
-        }
-                </div>
-            </div>
-        </div>
-        {self.taste_html}
-        <div class="card glass-card">
-            <h2 class="section-title"><i class='bx {cfg["icon_section"]}'></i>{
-            result_text(
-                language,
-                "result.section.venues",
-                "Recommended {venues}",
-                venues=cfg["noun_plural"],
-            )
-            if language == "en"
-            else f"推荐{cfg['noun_plural']}"
-        }</h2>
-            <div class="cafe-grid">
-                {place_cards_html}
-            </div>
-        </div>
-        <div class="card glass-card">
-            <h2 class="section-title"><i class='bx bx-car'></i>{
-            result_text(
-                language, "result.transport.title", "Travel & Parking Tips"
-            )
-            if language == "en"
-            else "交通与停车建议"
-        }</h2>
-            <div class="transportation-info">
-                <div class="transport-card">
-                    <h3 class="transport-title"><i class='bx bx-trip'></i>{
-            result_text(language, "result.transport.routes", "Getting There")
-            if language == "en"
-            else "前往方式"
-        }</h3>
-                    <p>{
-            result_text(
-                language,
-                "result.transport.center_near",
-                "The fair midpoint is the marker on the map above. Distance from each starting point:",
-                lng=self.center_point[0],
-                lat=self.center_point[1],
-            )
-            if language == "en"
-            else f'最佳会面点位于<span class="center-coords">{self.center_point[0]:.6f}, {self.center_point[1]:.6f}</span>附近'
-        }</p>
-                    <ul class="transport-list">{location_distance_html}</ul>
-                </div>
-                <div class="transport-card">
-                    <h3 class="transport-title"><i class='bx bxs-car-garage'></i>{
-            result_text(
-                language, "result.transport.smart", "Smart Travel Suggestions"
-            )
-            if language == "en"
-            else "智能出行建议"
-        }</h3>
-                    <ul class="transport-list">
-                        {transport_tips_html}
-                    </ul>
-                </div>
-            </div>
-            <a href="{
-            "/en/" if language == "en" else "/"
-        }" class="btn-modern btn-primary-modern">
-                <i class='bx bx-left-arrow-alt'></i>{
-            result_text(language, "result.nav.home", "Back to Home")
-            if language == "en"
-            else "返回首页"
-        }
-            </a>
-        </div>
-    </div>
-    <footer class="footer">
-        <div class="container">
-            <p>{
-            result_text(
-                language,
-                "result.footer.text",
-                "© {year} {topic} - Smart {noun} recommendation service | Map data: Google Maps",
-                year=datetime.now().year,
-                topic=cfg["topic"],
-                noun=cfg["noun_singular"],
-            )
-            if language == "en"
-            else f"© {datetime.now().year} {cfg['topic']} - 智能{cfg['noun_singular']}推荐服务 | 数据来源：高德地图"
-        }</p>
-        </div>
-    </footer>
-    {map_script_block}
-
-    <!-- Modern Toast Notification System -->
-    <script src="/public/js/toast.js"></script>
-
-    <script>
-    if (typeof _hmt !== "undefined") {{
-        _hmt.push(["_trackEvent", "meetspot", "result_page_view",
-            "{primary_keyword}", {len(self.places)}]);
-    }}
-    document.addEventListener("click", function(e) {{
-        var el = e.target.closest("[data-track]");
-        if (el && typeof _hmt !== "undefined") {{
-            _hmt.push(["_trackEvent", "meetspot", el.dataset.track,
-                        el.dataset.trackLabel || ""]);
-        }}
-    }});
-    </script>
-</body>
-</html>"""
-        return html_content
+        return _templates.get_template("page.html").render(
+            page=self, language=language, lang_attr=lang_attr,
+            labels=get_translations(language), cfg=cfg, year=datetime.now().year,
+            keyword_label=translate_keyword_label, primary_keyword=primary_keyword,
+            BASE_URL=BASE_URL, canonical_url=canonical_url,
+            meta_title=meta_title, meta_description=meta_description, meta_keywords=meta_keywords,
+            schema_script=schema_script, analytics_script=analytics_script, dynamic_style=dynamic_style,
+            search_process_html=search_process_html, location_rows_html=location_rows_html,
+            place_cards_html=place_cards_html, location_distance_html=location_distance_html,
+            transport_tips_html=transport_tips_html, map_script_block=map_script_block,
+        )
 
 
 def _format_schema_payload(place: Dict, city_name: str) -> Dict:
