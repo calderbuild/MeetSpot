@@ -313,7 +313,8 @@ class CafeRecommender(BaseTool):
                 skipped_locations=failed_locations,
                 language=language,
             )
-            return RecommendationResult(output=result_text, html_url=f"/{html_path}")
+            html_url = "/" + html_path.replace("\\", "/")
+            return RecommendationResult(output=result_text, html_url=html_url)
 
         except amap_client.AMapRequestError as exc:
             logger.error(str(exc))

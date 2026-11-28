@@ -1,6 +1,8 @@
 import asyncio
 import math
 
+import pytest
+
 from app import result_page
 from app.ranking import rank_places
 from app.geography import geographic_center
@@ -34,7 +36,9 @@ def _sample_places(names):
     return places
 
 
-def _make_recommender(monkeypatch, search_results):
+def _make_recommender(
+    monkeypatch, search_results, html_path="workspace/js_src/place_recommendation_test.html"
+):
     recommender = CafeRecommender(api_key="test-key")
 
     async def _fake_geocode(address, **kwargs):
@@ -53,7 +57,7 @@ def _make_recommender(monkeypatch, search_results):
         return geocode_results
 
     async def _fake_generate_html_page(*args, **kwargs):
-        return "workspace/js_src/place_recommendation_test.html"
+        return html_path
 
     async def _fake_transport_tips(*args, **kwargs):
         return "<li><i class='bx bx-train'></i>测试交通建议</li>"
@@ -68,6 +72,18 @@ def _make_recommender(monkeypatch, search_results):
         "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )
     return recommender
+
+
+@pytest.mark.parametrize("html_path", [
+    "workspace/js_src/place_recommendation_test.html",
+    r"workspace\js_src\place_recommendation_test.html",
+])
+def test_result_url_uses_web_path_separators(monkeypatch, html_path):
+    recommender = _make_recommender(
+        monkeypatch, {("餐厅", 5000): _sample_places(["餐厅"])}, html_path
+    )
+    result = asyncio.run(recommender.execute(["地点甲", "地点乙"], keywords="餐厅"))
+    assert result.html_url == "/workspace/js_src/place_recommendation_test.html"
 
 
 def test_poi_fallback_uses_fallback_category(monkeypatch):
