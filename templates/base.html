@@ -805,24 +805,7 @@
       gtag("config", "{{ ga4_measurement_id }}");
     </script>
     {% endif %}
-    <script>
-      /* Unified tracking: fires to both Baidu Tongji and GA4 */
-      function trackEvent(eventName, params) {
-        params = params || {};
-        if (typeof gtag !== "undefined") {
-          gtag("event", eventName, params);
-        }
-        if (typeof _hmt !== "undefined") {
-          _hmt.push([
-            "_trackEvent",
-            "meetspot",
-            eventName,
-            params.label || params.keyword || "",
-            params.value || 0,
-          ]);
-        }
-      }
-    </script>
+    <script src="/public/js/analytics.js"></script>
   </head>
   <body>
     <a href="#main" class="sr-only">{{ t['nav.skip_to_main'] }}</a>
