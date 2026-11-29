@@ -27,8 +27,14 @@ def test_poi_cache_keeps_raw_results_and_separates_limits(monkeypatch):
 def test_map_failure_hides_request_details(monkeypatch):
     import aiohttp
     import pytest
+    from app.tool import amap_client
+
+    seen_timeouts = []
 
     class FailedSession:
+        def __init__(self, *args, timeout=None, **kwargs):
+            seen_timeouts.append(timeout)
+
         async def __aenter__(self):
             return self
 
@@ -43,6 +49,7 @@ def test_map_failure_hides_request_details(monkeypatch):
     with pytest.raises(Exception) as failure:
         asyncio.run(tool.search_pois("1,2", "coffee"))
     assert "server-fixture" not in str(failure.value)
+    assert seen_timeouts == [amap_client.TIMEOUT]
 
 
 def test_geocode_cache_keeps_provider_results_independent(monkeypatch):
