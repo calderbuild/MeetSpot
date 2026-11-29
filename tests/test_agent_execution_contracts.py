@@ -114,3 +114,29 @@ def test_map_tools_reuse_their_own_provider_and_never_another_tools_cache(monkey
     assert lookup.await_count == 2
     assert first.recommender is not second.recommender
     assert SearchPOITool().recommender.map_provider == "amap"
+
+
+def test_search_poi_rating_flows_into_generate_recommendation_ranking(monkeypatch):
+    import app.config as settings
+    from app.agent.tools import GenerateRecommendationTool
+
+    monkeypatch.setattr(settings, "config", SimpleNamespace(google_maps=SimpleNamespace(api_key="fixture")))
+    search = AsyncMock(return_value=[
+        {"name": "Low Rated Cafe", "location": "1,0", "address": "A", "biz_ext": {"rating": "3.2"}},
+        {"name": "Top Rated Cafe", "location": "1,0", "address": "B", "biz_ext": {"rating": "4.9"}},
+    ])
+    monkeypatch.setattr(engine, "_google_search_pois", search)
+
+    search_tool = SearchPOITool(map_provider="google")
+    found = json.loads(asyncio.run(search_tool.execute(1.0, 0.0, "cafe")).output)
+    rec_tool = GenerateRecommendationTool()
+    ranked = json.loads(asyncio.run(rec_tool.execute(
+        places=found["places"],
+        center={"lng": 1.0, "lat": 0.0},
+        keywords="cafe",
+        use_llm_ranking=False,
+    )).output)
+    recs = ranked["recommendations"]
+    assert [r["name"] for r in recs] == ["Top Rated Cafe", "Low Rated Cafe"]
+    assert recs[0]["rating"] == "4.9"
+    assert recs[0]["score"] > recs[1]["score"]

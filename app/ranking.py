@@ -138,18 +138,28 @@ def _extract_price_number(cost: str) -> Optional[float]:
     match = re.search(r"\d+(?:\.\d+)?", cost or "")
     return float(match.group()) if match else None
 
+def _extract_rating(place: Dict) -> float:
+    """从 biz_ext.rating 或顶层 rating 安全提取数值评分，无效时返回 0.0。"""
+    biz_ext = place.get("biz_ext") or {}
+    for candidate in (biz_ext.get("rating"), place.get("rating")):
+        if candidate in (None, "", "N/A"):
+            continue
+        try:
+            value = float(candidate)
+            if value > 0:
+                return value
+        except (ValueError, TypeError):
+            continue
+    return 0.0
+
+
 def _calculate_base_score(place: Dict) -> Tuple[float, float]:
     """计算基础评分 (满分30分)
 
     Returns:
         (score, raw_rating): 评分和原始rating值
     """
-    biz_ext = place.get("biz_ext", {}) or {}
-    rating_str = biz_ext.get("rating", "0") or "0"
-    try:
-        rating = float(rating_str)
-    except (ValueError, TypeError):
-        rating = 0
+    rating = _extract_rating(place)
 
     # 无评分场所使用默认3.5分
     if rating == 0:
@@ -540,7 +550,7 @@ def rank_places(
 
     # 1. 评分筛选
     if min_rating > 0:
-        places = [p for p in places if float(p.get("rating", 0) or 0) >= min_rating]
+        places = [p for p in places if _extract_rating(p) >= min_rating]
         logger.info(f"评分筛选(>={min_rating}): {original_count} -> {len(places)}")
 
     # 2. 距离筛选
@@ -577,7 +587,7 @@ def rank_places(
         price_lo, price_hi = price_buckets.get(price_range, (0, 10**9))
         price_kept = []
         for p in places:
-            cost = ((p.get("biz_ext") or {}).get("cost") or "").strip()
+            cost = str(((p.get("biz_ext") or {}).get("cost") or p.get("cost") or "")).strip()
             price_num = _extract_price_number(cost)
             if price_num is None or price_lo <= price_num < price_hi:
                 price_kept.append(p)

@@ -55,3 +55,18 @@ def test_distance_filter_is_hard_while_an_unmatched_price_filter_is_soft():
     ranked = rank_places([far, near], (0, 0), "", "", price_range="economy", max_distance=100)
     assert ranked == [near]
     assert rank_places([far], (0, 0), "", "", max_distance=100) == []
+
+
+def test_rating_and_cost_extraction_support_both_biz_ext_and_top_level_agent_fields():
+    rule_high = {"name": "高分店", "location": "0,0", "biz_ext": {"rating": "4.8"}}
+    rule_low = {"name": "低分店", "location": "0,0", "biz_ext": {"rating": "3.9"}}
+    agent_high = {"name": "Agent高分", "location": "0,0", "rating": "4.9", "cost": "¥35"}
+    agent_na = {"name": "Agent无评", "location": "0,0", "rating": "N/A", "cost": "¥180"}
+
+    filtered = rank_places([rule_low, rule_high, agent_na], (0, 0), "", "", min_rating=4.5)
+    assert [p["name"] for p in filtered] == ["高分店"]
+
+    agent_ranked = rank_places([agent_na, agent_high], (0, 0), "", "", price_range="economy")
+    assert [p["name"] for p in agent_ranked] == ["Agent高分"]
+    assert agent_high["_has_rating"] and agent_high["_raw_rating"] == 4.9
+    assert agent_high["_score_breakdown"]["base"] == 29.4
