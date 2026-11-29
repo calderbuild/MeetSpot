@@ -1,0 +1,115 @@
+
+    <script type="text/javascript">
+        var markersData = {{ markers|tojson }};
+        var GOOGLE_MAPS_API_KEY = {{ google_key|js_string }};
+        var BEST_POINT_LABEL = {{ best_label|js_string }};
+        var MAP_LOAD_ERROR = {{ load_error|js_string }};
+        var CENTER_LAT = {{ center[1] }};
+        var CENTER_LNG = {{ center[0] }};
+        var HEAT_CELLS = {{ heat_cells|tojson }};
+
+        function initGoogleMap() {
+            if (!window.google || !window.google.maps) {
+                console.error(MAP_LOAD_ERROR + ': google.maps not loaded');
+                return;
+            }
+            var map = new google.maps.Map(document.getElementById('map'), {
+                zoom: 13,
+                center: { lat: CENTER_LAT, lng: CENTER_LNG },
+                mapTypeControl: false,
+                streetViewControl: false,
+                fullscreenControl: true
+            });
+            // Qloo 口味公平热力层：每个格子是所有人里最低的口味热度
+            HEAT_CELLS.forEach(function (c) {
+                new google.maps.Circle({
+                    center: { lat: c.lat, lng: c.lng },
+                    radius: 90,
+                    strokeWeight: 0,
+                    fillColor: '#06D6A0',
+                    fillOpacity: 0.08 + 0.3 * c.heat,
+                    clickable: false,
+                    map: map
+                });
+            });
+            var bounds = new google.maps.LatLngBounds();
+            var pathCoords = [];
+            markersData.forEach(function (item) {
+                var lng = item.position[0];
+                var lat = item.position[1];
+                var color = '#e74c3c';
+                var labelText = '';
+                if (item.icon === 'center') {
+                    color = '#06D6A0';
+                    labelText = BEST_POINT_LABEL;
+                } else if (item.icon === 'location') {
+                    color = '#0A4D68';
+                    labelText = item.label;
+                } else {
+                    color = '#FF6B35';
+                }
+                var marker = new google.maps.Marker({
+                    position: { lat: lat, lng: lng },
+                    map: map,
+                    title: item.name,
+                    label: labelText ? {
+                        text: labelText,
+                        color: '#0F172A',
+                        fontSize: '12px',
+                        fontWeight: 'bold'
+                    } : undefined,
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE,
+                        fillColor: color,
+                        fillOpacity: 0.95,
+                        strokeColor: '#ffffff',
+                        strokeWeight: 3,
+                        scale: item.icon === 'place' ? 10 : 13
+                    }
+                });
+                var info = new google.maps.InfoWindow({
+                    content: mapTextNode(item.name, 'padding:8px 12px;font-size:14px;font-weight:500;')
+                });
+                marker.addListener('click', function () { info.open(map, marker); });
+                bounds.extend({ lat: lat, lng: lng });
+                if (item.icon !== 'place') {
+                    pathCoords.push({ lat: lat, lng: lng });
+                }
+            });
+            if (pathCoords.length > 1) {
+                new google.maps.Polyline({
+                    path: pathCoords,
+                    strokeColor: '#0A4D68',
+                    strokeOpacity: 0.85,
+                    strokeWeight: 3,
+                    icons: [{
+                        icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, scale: 3 },
+                        offset: '0',
+                        repeat: '12px'
+                    }],
+                    map: map
+                });
+            }
+            if (markersData.length > 1) {
+                map.fitBounds(bounds, 60);
+            }
+        }
+        window._meetspotInitGoogleMap = initGoogleMap;
+
+        window.onload = function () {
+            if (!GOOGLE_MAPS_API_KEY) {
+                console.warn('Google Maps API key not configured -- map will not render');
+                animateCafeCards();
+                return;
+            }
+            var script = document.createElement('script');
+            script.src = 'https://maps.googleapis.com/maps/api/js?key=' + GOOGLE_MAPS_API_KEY + '&loading=async&callback=_meetspotInitGoogleMap';
+            script.async = true;
+            script.onerror = function () { console.error(MAP_LOAD_ERROR); };
+            document.head.appendChild(script);
+            animateCafeCards();
+        };
+
+{% include 'map-text.js' %}
+{% include 'cards.js' %}
+    </script>

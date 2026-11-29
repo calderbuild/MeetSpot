@@ -1,13 +1,15 @@
 import asyncio
 from types import SimpleNamespace
 
-import api.index
+from fastapi.testclient import TestClient
+
+from api.index import app
 from app.config import Config, LLMSettings
-from app.llm import LLM, _apply_gemini_compat_params
+from app.llm import LLM, apply_gemini_compat_params
 
 
 def test_gemini_compat_params_enforces_safe_defaults_and_no_none():
-    flash = _apply_gemini_compat_params(
+    flash = apply_gemini_compat_params(
         {"model": "gemini-3.5-flash-lite", "max_tokens": 500},
         "https://generativelanguage.googleapis.com/v1beta/openai/",
         "gemini-3.5-flash-lite",
@@ -16,7 +18,7 @@ def test_gemini_compat_params_enforces_safe_defaults_and_no_none():
     assert flash["reasoning_effort"] == "minimal"
     assert "extra_body" not in flash
 
-    quality = _apply_gemini_compat_params(
+    quality = apply_gemini_compat_params(
         {"model": "gemini-4-hydrogen", "max_tokens": 4096, "reasoning_effort": "none"},
         "https://generativelanguage.googleapis.com/v1beta/openai/",
         "gemini-4-hydrogen",
@@ -25,7 +27,7 @@ def test_gemini_compat_params_enforces_safe_defaults_and_no_none():
     assert quality["reasoning_effort"] == "low"
 
     # Non-Gemini endpoints remain completely untouched
-    ds = _apply_gemini_compat_params(
+    ds = apply_gemini_compat_params(
         {"model": "deepseek-flash", "max_tokens": 500},
         "https://api.deepseek.com",
         "deepseek-flash",
@@ -158,8 +160,9 @@ def test_ai_chat_uses_gemini_safe_tokens_and_falls_back_to_deepseek(monkeypatch)
 
     monkeypatch.setattr("openai.AsyncOpenAI", FakeClient)
 
-    req = api.index.AIChatRequest(message="Where should we meet?", lang="en")
-    res = asyncio.run(api.index.ai_chat(req))
+    response = TestClient(app).post("/api/ai_chat", json={"message": "Where should we meet?", "lang": "en"})
+    assert response.status_code == 200
+    res = response.json()
     assert res["success"] is True
     assert res["mode"] == "llm"
     assert res["response"] == "DeepSeek chat reply"

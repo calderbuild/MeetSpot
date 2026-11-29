@@ -37,7 +37,7 @@ def test_outlier_regeocoded_to_main_city(monkeypatch):
             }
         return None
 
-    monkeypatch.setattr(recommender, "_geocode", _fake_geocode)
+    monkeypatch.setattr(CafeRecommender, "geocode", staticmethod(_fake_geocode))
 
     results = [
         {

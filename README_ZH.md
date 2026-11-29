@@ -119,7 +119,7 @@ Agent 自主决定使用哪种处理模式：
 - **评分 < 40**：规则模式（确定性规则，更快）
 - **评分 >= 40**：Agent 模式（LLM 推理、语义理解）；Agent 超时或出错时自动回退到规则模式
 
-打分逻辑在 `api/index.py` 的 `assess_request_complexity`。
+打分逻辑在 `api/recommendations.py` 的 `assess_request_complexity`。
 
 ### Agent 模式评分
 

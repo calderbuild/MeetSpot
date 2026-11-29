@@ -1,11 +1,12 @@
 import asyncio
 
 import api.index
-from api.index import MeetSpotRequest
+from api import quota
+from api.recommendations import MeetSpotRequest
 
 
 def test_quota_disabled_when_limit_zero(monkeypatch):
-    monkeypatch.setattr(api.index, "FREE_DAILY_LIMIT", 0)
+    monkeypatch.setattr(quota, "FREE_DAILY_LIMIT", 0)
 
     async def fake_process(request, start_time, lang):
         return {"success": True, "mode": "rule"}
@@ -24,8 +25,8 @@ def test_quota_disabled_when_limit_zero(monkeypatch):
 
 
 def test_quota_exceeded_blocks_request(monkeypatch):
-    monkeypatch.setattr(api.index, "FREE_DAILY_LIMIT", 1)
-    monkeypatch.setattr(api.index, "_get_client_ip", lambda raw_request: "1.2.3.4")
+    monkeypatch.setattr(quota, "FREE_DAILY_LIMIT", 1)
+    monkeypatch.setattr(quota, "client_ip", lambda raw_request: "1.2.3.4")
 
     class _URL:
         path = "/"

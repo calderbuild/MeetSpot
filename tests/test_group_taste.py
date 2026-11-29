@@ -7,6 +7,7 @@ Qloo 网络调用在 meetspot_recommender 模块命名空间里替换（HTTP 边
 import asyncio
 
 import app.tool.meetspot_recommender as rec_module
+from app import result_page
 from app.tool.meetspot_recommender import CafeRecommender
 from app.tool.qloo_client import geohash_encode
 
@@ -69,8 +70,8 @@ def _make_recommender(monkeypatch, calls):
         del place["_taste"]
         return [place]
 
-    async def fake_html_page(*args, **kwargs):
-        calls.append(("html", kwargs))
+    async def fake_html_page(page):
+        calls.append(("html", {"taste_html": page.taste_html}))
         return "workspace/js_src/place_recommendation_test.html"
 
     async def fake_resolve(names, tastes):
@@ -103,10 +104,10 @@ def _make_recommender(monkeypatch, calls):
             "candidate_count": 30,
         }
 
-    monkeypatch.setattr(recommender, "_geocode", fake_geocode)
+    monkeypatch.setattr(CafeRecommender, "geocode", staticmethod(fake_geocode))
     monkeypatch.setattr(recommender, "_smart_city_inference", fake_city_inference)
-    monkeypatch.setattr(recommender, "_search_pois", fake_search_pois)
-    monkeypatch.setattr(recommender, "_generate_html_page", fake_html_page)
+    monkeypatch.setattr(CafeRecommender, "search_pois", staticmethod(fake_search_pois))
+    monkeypatch.setattr(result_page.ResultPage, "write", fake_html_page)
     monkeypatch.setattr(rec_module, "resolve_people", fake_resolve)
     monkeypatch.setattr(rec_module, "qloo_group_heat", fake_heat)
     monkeypatch.setattr(rec_module, "qloo_rank_venues", fake_rank)
@@ -138,11 +139,11 @@ def test_ranked_places_follow_taste_rank_not_rule_score(monkeypatch):
     recommender = _make_recommender(monkeypatch, calls)
     captured = {}
 
-    async def capture_html(locations, places, *args, **kwargs):
-        captured["places"] = places
+    async def capture_html(page):
+        captured["places"] = page.places
         return "workspace/js_src/place_recommendation_test.html"
 
-    monkeypatch.setattr(recommender, "_generate_html_page", capture_html)
+    monkeypatch.setattr(result_page.ResultPage, "write", capture_html)
     _run(recommender, language="en", tastes=["Barbie", "Metallica"])
 
     names = [p["name"] for p in captured["places"]]
@@ -150,7 +151,7 @@ def test_ranked_places_follow_taste_rank_not_rule_score(monkeypatch):
     reason = captured["places"][0]["_recommendation_reason"]
     assert "Person 1 via Barbie" in reason
     assert "nobody ranks it below #7 of 30" in reason  # fair_pct 0.8 -> 第 7 名
-    fit = CafeRecommender._render_taste_fit(captured["places"][0])
+    fit = result_page.render_taste_fit(captured["places"][0])
     assert "#4/30" in fit  # Person 1 pct 0.9 -> 第 4 名，和推荐理由用同一套名次
 
 
@@ -244,9 +245,9 @@ def test_render_taste_html_escapes_input_and_explains_exclusion():
             }
         ],
     }
-    out = CafeRecommender._render_taste_html(people, taste, {})
+    out = result_page.render_taste_html(people, taste, {})
     assert "<script>" not in out and "&lt;script&gt;" in out
     assert "&lt;b&gt;Barbie" in out
     assert "no preference" in out
     assert "Hard Rock Cafe" in out and "ranks it only #21 of 30" in out
-    assert CafeRecommender._render_taste_html([], None, {}) == ""
+    assert result_page.render_taste_html([], None, {}) == ""

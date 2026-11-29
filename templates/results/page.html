@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="{{ lang_attr }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ meta_title }}</title>
+    <meta name="description" content="{{ meta_description }}">
+    <meta name="keywords" content="{{ meta_keywords }}">
+    <link rel="canonical" href="{{ canonical_url }}">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="{{ meta_title }}">
+    <meta property="og:description" content="{{ meta_description }}">
+    <meta property="og:url" content="{{ canonical_url }}">
+    <meta property="og:image" content="{{ social_image_url }}">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ meta_title }}">
+    <meta name="twitter:description" content="{{ meta_description }}">
+
+    <!-- MeetSpot Urban Navigator Theme Fonts - Distinctive Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.0.9/css/boxicons.min.css">
+
+    <!-- Modern UI Components -->
+    <link rel="stylesheet" href="/public/css/components.css">
+
+    {% if schema_graph %}
+    <script type="application/ld+json">
+{{ {"@context": "https://schema.org", "@graph": schema_graph}|js_string(indent=2) }}
+    </script>
+{% endif %}{{ analytics_script|safe }}
+    <style>
+        {{ dynamic_style|safe }} /* Inject dynamic theme colors here */
+
+{% include 'result.css' %}
+    </style>
+</head>
+<body>
+    <nav style="background:#001524;padding:10px 20px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:1000;">
+        <a href="{{ '/en/' if language == 'en' else '/' }}" style="color:white;text-decoration:none;font-family:'Outfit',sans-serif;font-weight:700;font-size:1.1rem;">MeetSpot</a>
+        <div style="display:flex;gap:16px;align-items:center;">
+            <a href="/public/meetspot_finder.html" style="color:#06D6A0;text-decoration:none;font-size:0.9rem;">{{ label('result.nav.research', 'Search Again', '重新搜索')|safe }}</a>
+            <button data-copied-label="{{ label('result.nav.copied', 'Copied!', '已复制!') }}" onclick="navigator.clipboard.writeText(location.href).then(function(){this.textContent=this.dataset.copiedLabel}.bind(this))" data-track="result_share" data-track-label="copy_link" style="background:#FF6B35;color:white;border:none;padding:6px 14px;border-radius:8px;cursor:pointer;font-size:0.85rem;">{{ label('result.nav.copy_link', 'Copy Link', '复制链接')|safe }}</button>
+        </div>
+    </nav>
+    <header>
+        <div class="container">
+            <div class="header-logo">
+                <i class='bx {{ cfg['icon_header'] }} coffee-icon'></i>{{ cfg['topic'] }}
+            </div>
+            <div class="header-subtitle">{{ label('result.header.subtitle', 'Best meeting {venues} selected for your group', '为您找到的最佳会面{venues}', venues=cfg['noun_plural']) }}</div>
+        </div>
+    </header>
+
+    {% if page.fallback_used and page.fallback_keyword %}<div class="fallback-notice">
+        <i class="bx bx-info-circle"></i>
+        <span class="fallback-notice-text">
+            {{ label('result.fallback.message', 'We could not find "{keyword}", so we recommended nearby <span class="fallback-notice-keyword">{fallback}</span> instead.', '未找到「{keyword}」相关场所，已为您推荐附近的「<span class="fallback-notice-keyword">{fallback}</span>」', keyword=keyword_label(page.keywords, language)|e, fallback=keyword_label(page.fallback_keyword, language)|e)|safe }}
+        </span>
+    </div>{% endif %}
+
+    {{ page.skipped_notice|safe }}
+
+    <div class="container main-content">
+        <div class="card glass-card">
+            <h2 class="section-title"><i class='bx bx-info-circle'></i>{{ label('result.summary.title', 'Recommendation Summary', '推荐摘要')|safe }}</h2>
+            <div class="summary-card">
+                <div class="summary-item">
+                    <div class="summary-label">{{ label('result.summary.participants', 'Participants', '参与地点数')|safe }}</div>
+                    <div class="summary-value">{{ label('result.summary.participants_value', '{count} locations', '{count} 个地点', count=(page.locations|length)) }}</div>
+                </div>
+                <div class="summary-item">
+                    <div class="summary-label">{{ label('result.summary.recommendations', 'Recommended {venues}', '推荐{venues}数', venues=cfg['noun_plural']) }}</div>
+                    <div class="summary-value">{{ label('result.summary.recommendations_value', '{count} {venues}', '{count} 家{venues}', count=(page.places|length), venues=cfg['noun_plural']) }}</div>
+                </div>
+                <div class="summary-item">
+                    <div class="summary-label">{{ label('result.summary.requirements', 'Special Requirements', '特殊需求')|safe }}</div>
+                    <div class="summary-value">{{ page.user_requirements or label('result.summary.none', 'No special requirements', '无特殊需求') }}</div>
+                </div>
+            </div>
+        </div>
+        {{ search_process_html|safe }}
+        <div class="card glass-card">
+            <h2 class="section-title"><i class='bx bx-map-pin'></i>{{ label('result.section.locations', 'Participant Locations', '地点信息')|safe }}</h2>
+            <table class="location-table">
+                <thead><tr><th>{{ label('result.table.index', '#', '序号')|safe }}</th><th>{{ label('result.table.name', 'Location', '地点名称')|safe }}</th><th>{{ label('result.table.address', 'Address', '详细地址')|safe }}</th></tr></thead>
+                <tbody>{% for location in page.locations %}<tr><td>{{ loop.index }}</td><td>{{ location.name }}</td><td>{{ location.formatted_address }}</td></tr>{% endfor %}</tbody>
+            </table>
+        </div>
+        <div class="card glass-card">
+            <h2 class="section-title"><i class='bx bx-map-alt'></i>{{ label('result.section.map', 'Map Overview', '地图展示')|safe }}</h2>
+            <div class="map-container">
+                <div id="map"></div>
+                <div class="map-legend">
+                    <div class="legend-item"><div class="legend-color legend-center"></div><span>{{ label('result.map.best_point', 'Best Meeting Point', '最佳会面点')|safe }}</span></div>
+                    <div class="legend-item"><div class="legend-color legend-location"></div><span>{{ label('result.map.locations', 'Participant Locations', '所在地点')|safe }}</span></div>
+                    <div class="legend-item"><div class="legend-color legend-place"></div><span>{{ cfg['map_legend'] }}</span></div>{% if page.heat_cells %}<div class="legend-item"><div class="legend-color legend-taste"></div><span>Shared taste (Qloo)</span></div>{% endif %}
+                </div>
+            </div>
+        </div>
+        {{ page.taste_html|safe }}
+        <div class="card glass-card">
+            <h2 class="section-title"><i class='bx {{ cfg['icon_section'] }}'></i>{{ label('result.section.venues', 'Recommended {venues}', '推荐{venues}', venues=cfg['noun_plural']) }}</h2>
+            <div class="cafe-grid">
+                {{ place_cards_html|safe }}
+            </div>
+        </div>
+        <div class="card glass-card">
+            <h2 class="section-title"><i class='bx bx-car'></i>{{ label('result.transport.title', 'Travel & Parking Tips', '交通与停车建议')|safe }}</h2>
+            <div class="transportation-info">
+                <div class="transport-card">
+                    <h3 class="transport-title"><i class='bx bx-trip'></i>{{ label('result.transport.routes', 'Getting There', '前往方式')|safe }}</h3>
+                    <p>{{ label('result.transport.center_near', 'The fair midpoint is the marker on the map above. Distance from each starting point:', '最佳会面点位于<span class="center-coords">{lng:.6f}, {lat:.6f}</span>附近', lng=page.center_point[0], lat=page.center_point[1])|safe }}</p>
+                    <ul class="transport-list">{{ location_distance_html|safe }}</ul>
+                </div>
+                <div class="transport-card">
+                    <h3 class="transport-title"><i class='bx bxs-car-garage'></i>{{ label('result.transport.smart', 'Smart Travel Suggestions', '智能出行建议')|safe }}</h3>
+                    <ul class="transport-list">
+                        {{ transport_tips_html|safe }}
+                    </ul>
+                </div>
+            </div>
+            <a href="{{ '/en/' if language == 'en' else '/' }}" class="btn-modern btn-primary-modern">
+                <i class='bx bx-left-arrow-alt'></i>{{ label('result.nav.home', 'Back to Home', '返回首页')|safe }}
+            </a>
+        </div>
+    </div>
+    <footer class="footer">
+        <div class="container">
+            <p>{{ label('result.footer.text', '© {year} {topic} - Smart {noun} recommendation service | Map data: Google Maps', '© {year} {topic} - 智能{noun}推荐服务 | 数据来源：高德地图', year=year, topic=cfg['topic'], noun=cfg['noun_singular']) }}</p>
+        </div>
+    </footer>
+    {{ map_script_block|safe }}
+
+    <!-- Modern Toast Notification System -->
+    <script src="/public/js/toast.js"></script>
+
+    <script>
+    if (typeof _hmt !== "undefined") {
+        _hmt.push(["_trackEvent", "meetspot", "result_page_view",
+            {{ primary_keyword|js_string }}, {{ (page.places|length) }}]);
+    }
+    document.addEventListener("click", function(e) {
+        var el = e.target.closest("[data-track]");
+        if (el && typeof _hmt !== "undefined") {
+            _hmt.push(["_trackEvent", "meetspot", el.dataset.track,
+                        el.dataset.trackLabel || ""]);
+        }
+    });
+    </script>
+</body>
+</html>

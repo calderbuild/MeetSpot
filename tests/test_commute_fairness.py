@@ -1,6 +1,7 @@
 import asyncio
 
 import app.tool.google_directions_client as google_directions_client
+from app import result_page
 from app.tool.meetspot_recommender import CafeRecommender
 
 
@@ -68,16 +69,16 @@ def _make_amap_recommender_with_stubs(monkeypatch):
             "only supports the google provider"
         )
 
-    monkeypatch.setattr(recommender, "_geocode", _fake_geocode)
-    monkeypatch.setattr(recommender, "_search_pois", _fake_search_pois)
+    monkeypatch.setattr(CafeRecommender, "geocode", staticmethod(_fake_geocode))
+    monkeypatch.setattr(CafeRecommender, "search_pois", staticmethod(_fake_search_pois))
     monkeypatch.setattr(
         recommender, "_smart_city_inference", _fake_smart_city_inference
     )
-    monkeypatch.setattr(recommender, "_generate_html_page", _fake_generate_html_page)
+    monkeypatch.setattr(result_page.ResultPage, "write", _fake_generate_html_page)
     monkeypatch.setattr(
-        recommender, "_llm_generate_transport_tips", _fake_transport_tips
+        "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )
-    monkeypatch.setattr(recommender, "_calculate_smart_center", _fail_if_called)
+    monkeypatch.setattr(CafeRecommender, "calculate_smart_center", staticmethod(_fail_if_called))
     return recommender
 
 
@@ -320,7 +321,7 @@ def test_calculate_smart_center_skips_commute_check_without_budgets(monkeypatch)
     monkeypatch.setattr(recommender, "_verify_commute_fairness", _fail_if_called)
 
     coords = [(116.30, 39.90), (116.32, 39.92)]
-    _, details = asyncio.run(recommender._calculate_smart_center(coords))
+    _, details = asyncio.run(recommender.calculate_smart_center(coords))
 
     assert "commute_check" not in details
 
@@ -358,7 +359,7 @@ def test_calculate_smart_center_uses_commute_check_winner(monkeypatch):
 
     coords = [(116.30, 39.90), (116.32, 39.92)]
     center, details = asyncio.run(
-        recommender._calculate_smart_center(coords, commute_budgets=[20, 20])
+        recommender.calculate_smart_center(coords, commute_budgets=[20, 20])
     )
 
     assert center == fake_winner_point
@@ -366,13 +367,11 @@ def test_calculate_smart_center_uses_commute_check_winner(monkeypatch):
 
 
 def test_render_commute_check_html_empty_without_data():
-    recommender = CafeRecommender(api_key="test-key")
-    assert recommender._render_commute_check_html(None, "en") == ""
-    assert recommender._render_commute_check_html({"attempts": []}, "en") == ""
+    assert result_page.render_commute_check(None, "en") == ""
+    assert result_page.render_commute_check({"attempts": []}, "en") == ""
 
 
 def test_render_commute_check_html_shows_rejection_reason():
-    recommender = CafeRecommender(api_key="test-key")
     commute_check = {
         "transport_mode": "TRANSIT",
         "attempts": [
@@ -394,7 +393,7 @@ def test_render_commute_check_html_shows_rejection_reason():
         ],
     }
 
-    html = recommender._render_commute_check_html(commute_check, "en")
+    html = result_page.render_commute_check(commute_check, "en")
 
     assert "Bob" in html
     assert "42min" in html

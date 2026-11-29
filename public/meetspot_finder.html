@@ -2173,23 +2173,8 @@
         })
         .catch(function () {});
 
-      /* Unified tracking: fires to both GA4 and Baidu Tongji */
-      function trackEvent(eventName, params) {
-        params = params || {};
-        if (typeof gtag !== "undefined") {
-          gtag("event", eventName, params);
-        }
-        if (typeof _hmt !== "undefined") {
-          _hmt.push([
-            "_trackEvent",
-            "meetspot",
-            eventName,
-            params.label || params.keyword || "",
-            params.value || 0,
-          ]);
-        }
-      }
     </script>
+    <script src="/public/js/analytics.js"></script>
   </head>
   <body>
     <nav

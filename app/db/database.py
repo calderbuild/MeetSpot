@@ -11,8 +11,9 @@ from uuid import uuid4
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import declarative_base
 from sqlalchemy.pool import NullPool
+
+from app.models import Base
 
 
 def _resolve_database_url() -> str:
@@ -95,10 +96,6 @@ AsyncSessionLocal = async_sessionmaker(
     bind=engine, class_=AsyncSession, expire_on_commit=False, autoflush=False
 )
 
-# 统一的ORM基类
-Base = declarative_base()
-
-
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI 依赖：提供数据库会话并确保正确关闭。"""
     async with AsyncSessionLocal() as session:
@@ -107,8 +104,5 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 async def init_db() -> None:
     """在启动时创建数据库表。"""
-    # 延迟导入以避免循环依赖
-    from app import models  # noqa: F401  确保所有模型已注册
-
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

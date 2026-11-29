@@ -1,6 +1,11 @@
 import asyncio
 import math
 
+import pytest
+
+from app import result_page
+from app.ranking import rank_places
+from app.geography import geographic_center
 from app.tool.meetspot_recommender import CafeRecommender
 
 
@@ -31,7 +36,9 @@ def _sample_places(names):
     return places
 
 
-def _make_recommender(monkeypatch, search_results):
+def _make_recommender(
+    monkeypatch, search_results, html_path="workspace/js_src/place_recommendation_test.html"
+):
     recommender = CafeRecommender(api_key="test-key")
 
     async def _fake_geocode(address, **kwargs):
@@ -50,21 +57,33 @@ def _make_recommender(monkeypatch, search_results):
         return geocode_results
 
     async def _fake_generate_html_page(*args, **kwargs):
-        return "workspace/js_src/place_recommendation_test.html"
+        return html_path
 
     async def _fake_transport_tips(*args, **kwargs):
         return "<li><i class='bx bx-train'></i>测试交通建议</li>"
 
-    monkeypatch.setattr(recommender, "_geocode", _fake_geocode)
-    monkeypatch.setattr(recommender, "_search_pois", _fake_search_pois)
+    monkeypatch.setattr(CafeRecommender, "geocode", staticmethod(_fake_geocode))
+    monkeypatch.setattr(CafeRecommender, "search_pois", staticmethod(_fake_search_pois))
     monkeypatch.setattr(
         recommender, "_smart_city_inference", _fake_smart_city_inference
     )
-    monkeypatch.setattr(recommender, "_generate_html_page", _fake_generate_html_page)
+    monkeypatch.setattr(result_page.ResultPage, "write", _fake_generate_html_page)
     monkeypatch.setattr(
-        recommender, "_llm_generate_transport_tips", _fake_transport_tips
+        "app.recommendation_ai.generate_transport_tips", _fake_transport_tips
     )
     return recommender
+
+
+@pytest.mark.parametrize("html_path", [
+    "workspace/js_src/place_recommendation_test.html",
+    r"workspace\js_src\place_recommendation_test.html",
+])
+def test_result_url_uses_web_path_separators(monkeypatch, html_path):
+    recommender = _make_recommender(
+        monkeypatch, {("餐厅", 5000): _sample_places(["餐厅"])}, html_path
+    )
+    result = asyncio.run(recommender.execute(["地点甲", "地点乙"], keywords="餐厅"))
+    assert result.html_url == "/workspace/js_src/place_recommendation_test.html"
 
 
 def test_poi_fallback_uses_fallback_category(monkeypatch):
@@ -139,16 +158,13 @@ def test_multi_keyword_search_merges_results(monkeypatch):
 
 
 def test_center_point_midpoint():
-    recommender = CafeRecommender(api_key="test-key")
-
-    center = recommender._calculate_center_point([(0.0, 0.0), (2.0, 0.0)])
+    center = geographic_center([(0.0, 0.0), (2.0, 0.0)])
 
     assert math.isclose(center[0], 1.0, abs_tol=1e-6)
     assert math.isclose(center[1], 0.0, abs_tol=1e-6)
 
 
 def test_rank_places_filters_by_min_rating():
-    recommender = CafeRecommender(api_key="test-key")
     places = [
         {
             "name": "低分店",
@@ -168,7 +184,7 @@ def test_rank_places_filters_by_min_rating():
         },
     ]
 
-    ranked = recommender._rank_places(
+    ranked = rank_places(
         places,
         (116.3105, 39.9925),
         "",
@@ -181,7 +197,6 @@ def test_rank_places_filters_by_min_rating():
 
 
 def test_rank_places_filters_by_price_range():
-    recommender = CafeRecommender(api_key="test-key")
     places = [
         {
             "name": "经济店",
@@ -217,7 +232,7 @@ def test_rank_places_filters_by_price_range():
         },
     ]
 
-    ranked = recommender._rank_places(
+    ranked = rank_places(
         places,
         (116.3115, 39.9935),
         "",

@@ -236,12 +236,11 @@ async def _get(
             ) as resp:
                 if resp.status == 200:
                     return await resp.json()
-                body = (await resp.text())[:200]
         except Exception as e:
-            logger.warning(f"Qloo {path} 请求异常: {e}")
+            logger.warning(f"Qloo {path} 请求异常: {type(e).__name__}")
             return None
         if resp.status != 429 or delay is None:
-            logger.warning(f"Qloo {path} 返回 {resp.status}: {body}")
+            logger.warning(f"Qloo {path} 返回 {resp.status}")
             return None
         await asyncio.sleep(delay)
     return None

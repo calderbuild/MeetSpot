@@ -4,7 +4,8 @@ import asyncio
 import json
 
 import app.tool.qloo_client as qloo_client
-from api.index import MeetSpotRequest, assess_request_complexity
+from api.recommendations import MeetSpotRequest, assess_request_complexity
+from app import result_page
 from app.agent.meetspot_agent import MeetSpotAgent, create_meetspot_agent
 from app.agent.tools import GroupTasteTool
 
@@ -14,14 +15,14 @@ def test_english_agent_uses_google_tools(monkeypatch):
     agent = create_meetspot_agent("en")
     assert agent.map_provider == "google"
     geocode = agent.available_tools.tool_map["geocode"]
-    assert geocode._get_recommender().map_provider == "google"
+    assert geocode.recommender.map_provider == "google"
     assert "group_taste_rank" in agent.available_tools.tool_map
 
 
 def test_chinese_agent_stays_on_amap(monkeypatch):
     monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "g-key")
     agent = create_meetspot_agent("zh")
-    assert agent.available_tools.tool_map["geocode"]._get_recommender().map_provider == "amap"
+    assert agent.available_tools.tool_map["geocode"].recommender.map_provider == "amap"
     assert "group_taste_rank" not in agent.available_tools.tool_map
     assert "group_taste_rank" not in agent.system_prompt
 
@@ -45,7 +46,7 @@ def test_tastes_force_rule_mode_even_for_complex_requests():
         user_requirements="quiet parking",
         tastes=["Barbie", "", "", ""],
     )
-    assert assess_request_complexity(request)["use_agent"] is False
+    assert assess_request_complexity(request, agent_available=True)["use_agent"] is False
 
 
 def test_group_taste_tool_reports_ranks_and_recognition(monkeypatch):
@@ -139,20 +140,21 @@ def test_taste_requests_skip_the_free_limit_during_judging(monkeypatch):
 
     taste = MeetSpotRequest(locations=["a", "b"], tastes=["Barbie", ""])
     plain = MeetSpotRequest(locations=["a", "b"])
-    assert index._judging_exempt(taste) and not index._judging_exempt(plain)
+    class JudgingDate(date):
+        current = date(2026, 11, 16)
 
-    class After(date):
         @classmethod
         def today(cls):
-            return date(2026, 11, 17)
+            return cls.current
 
-    monkeypatch.setattr(index, "date", After)
+    monkeypatch.setattr(index, "date", JudgingDate)
+    assert index._judging_exempt(taste) and not index._judging_exempt(plain)
+    JudgingDate.current = date(2026, 11, 17)
     assert not index._judging_exempt(taste)
 
 
 def test_agent_card_payload_cannot_close_its_script_tag():
-    from app.tool.meetspot_recommender import CafeRecommender
 
-    out = CafeRecommender._render_agent_html(["</script><b>x"], "restaurant", ["Barbie"])
+    out = result_page.render_agent_html(["</script><b>x"], "restaurant", ["Barbie"])
     assert "</script><b>" not in out and "<\\/script><b>x" in out
     assert "/api/find_meetspot_agent" in out

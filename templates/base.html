@@ -21,7 +21,7 @@
     <meta property="og:site_name" content="MeetSpot" />
     <meta
       property="og:image"
-      content="https://meetspot-irq2.onrender.com/static/images/og-image.jpg"
+      content="{{ social_image_url }}"
     />
 
     <meta name="twitter:card" content="summary_large_image" />
@@ -29,7 +29,7 @@
     <meta name="twitter:description" content="{{ meta_description }}" />
     <meta
       name="twitter:image"
-      content="https://meetspot-irq2.onrender.com/static/images/og-image.jpg"
+      content="{{ social_image_url }}"
     />
 
     {% if schema_jsonld %} {% if schema_jsonld is sequence %} {% for schema in
@@ -805,24 +805,7 @@
       gtag("config", "{{ ga4_measurement_id }}");
     </script>
     {% endif %}
-    <script>
-      /* Unified tracking: fires to both Baidu Tongji and GA4 */
-      function trackEvent(eventName, params) {
-        params = params || {};
-        if (typeof gtag !== "undefined") {
-          gtag("event", eventName, params);
-        }
-        if (typeof _hmt !== "undefined") {
-          _hmt.push([
-            "_trackEvent",
-            "meetspot",
-            eventName,
-            params.label || params.keyword || "",
-            params.value || 0,
-          ]);
-        }
-      }
-    </script>
+    <script src="/public/js/analytics.js"></script>
   </head>
   <body>
     <a href="#main" class="sr-only">{{ t['nav.skip_to_main'] }}</a>

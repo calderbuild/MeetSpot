@@ -1,0 +1,1150 @@
+"""Render a standalone, bilingual recommendation page and its text summary."""
+
+import asyncio
+import html
+import json
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlencode
+
+from functools import partial
+
+from jinja2.utils import htmlsafe_json_dumps
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+
+from app import recommendation_ai
+from app.cities import city_for_locations
+from app.config import config
+from app.geography import distance_meters
+from app.logger import logger
+from app.map_config import amap_browser_config
+from app.result_files import write_result_page
+from app.seo_content import BASE_URL, SOCIAL_IMAGE_URL, seo_content_generator
+from app.tool.qloo_client import pct_to_rank
+from app.venue_display import (
+    get_display_config, get_primary_keyword, normalize_language, result_text,
+    translate_keyword_label, translate_requirement_label,
+)
+
+
+# "Ask the agent" 卡片的前端逻辑。回答是 LLM 文本：先转义，只把 **粗体** 和换行还原成 HTML
+_templates = Environment(
+    loader=FileSystemLoader(Path(__file__).resolve().parents[1] / "templates/results"),
+    autoescape=select_autoescape(("html",)),
+    undefined=StrictUndefined,
+    keep_trailing_newline=True,
+)
+_templates.filters["js_string"] = partial(htmlsafe_json_dumps, ensure_ascii=False)
+_templates.policies["json.dumps_kwargs"] = {"sort_keys": False}
+
+
+@dataclass
+class ResultPage:
+    locations: List[Dict]
+    places: List[Dict]
+    center_point: Tuple[float, float]
+    user_requirements: str
+    keywords: str
+    theme: str = ""
+    fallback_used: bool = False
+    fallback_keyword: Optional[str] = None
+    skipped_notice: str = ""
+    participant_locations: Optional[List[str]] = None
+    language: str = "zh"
+    commute_check: Optional[Dict] = None
+    taste_html: str = ""
+    heat_cells: Optional[List[Dict]] = None
+    map_provider: str = "amap"
+    google_api_key: str = ""
+
+    async def write(self) -> str:
+        html_content = await self.render()
+        return await asyncio.to_thread(write_result_page, html_content)
+
+    async def render(self) -> str:
+        language = normalize_language(self.language)
+        # 根据主题参数确定配置
+        if self.theme:
+            # 主题映射：前端theme -> 后端配置key
+            theme_mapping = {
+                "coffee": "咖啡馆",
+                "restaurant": "餐厅",
+                "library": "图书馆",
+                "shopping": "商场",
+                "park": "公园",
+                "cinema": "电影院",
+                "gym": "健身房",
+                "ktv": "KTV",
+                "museum": "博物馆",
+                "attraction": "景点",
+                "bar": "酒吧",
+                "teahouse": "茶楼",
+                "custom": "default",
+            }
+            config_key = theme_mapping.get(self.theme, "default")
+            primary_keyword = config_key if config_key != "default" else "场所"
+        else:
+            # 兼容旧逻辑：从关键词确定配置
+            primary_keyword = get_primary_keyword(self.keywords)
+        cfg = get_display_config(primary_keyword, language)
+        display_keyword = translate_keyword_label(primary_keyword, language)
+        lang_attr = "en" if language == "en" else "zh-CN"
+
+        city_name = city_for_locations(self.locations)
+        meta_tags = {
+            "title": (
+                f"{cfg['topic']} - Best {cfg['noun_singular']} recommendations"
+                if language == "en"
+                else f"{cfg['topic']} - 最佳会面{cfg['noun_singular']}推荐"
+            ),
+            "description": (
+                f"MeetSpot recommends fair {display_keyword} options in {city_name} for group meetups."
+                if language == "en"
+                else f"MeetSpot在{city_name}为多人聚会智能推荐公平会面地点, 支持{primary_keyword}等场景。"
+            ),
+            "keywords": (
+                f"{city_name},{display_keyword},MeetSpot,meeting point"
+                if language == "en"
+                else f"{city_name},{primary_keyword},MeetSpot,聚会地点"
+            ),
+        }
+        schema_graph: List[Dict] = []
+        try:
+            meta_tags = seo_content_generator.generate_meta_tags(
+                "recommendation",
+                {
+                    "city": city_name,
+                    "keyword": display_keyword if language == "en" else primary_keyword,
+                    "locations_count": len(self.locations),
+                    "lang": language,
+                },
+            )
+            schema_graph = []
+            for place in self.places[:3]:
+                schema_obj = seo_content_generator.generate_schema_org(
+                    "local_business", _format_schema_payload(place, city_name)
+                )
+                if schema_obj:
+                    schema_obj.pop("@context", None)
+                    schema_graph.append(schema_obj)
+        except Exception as exc:  # noqa: BLE001 - 非关键路径
+            logger.warning(f"SEO meta fallback: {exc}")
+            schema_graph = []
+
+        meta_title = meta_tags.get("title") or f"{city_name}聚会地点推荐 - MeetSpot"
+        meta_description = meta_tags.get("description", "MeetSpot帮助团队计算公平的会面地点。")
+        meta_keywords = meta_tags.get("keywords", f"{city_name},{primary_keyword}")
+
+        search_process_html = _generate_search_process(
+            self.locations,
+            self.center_point,
+            self.user_requirements,
+            self.keywords,
+            self.places,
+            language=language,
+            commute_check=self.commute_check,
+        )
+
+        location_markers = []
+        for idx, loc in enumerate(self.locations):
+            location_markers.append(
+                {
+                    "name": result_text(
+                        language,
+                        "result.map.participant_label",
+                        "Location {index}: {name}",
+                        index=idx + 1,
+                        name=loc["name"],
+                    )
+                    if language == "en"
+                    else f"地点{idx + 1}: {loc['name']}",
+                    "label": loc["name"],
+                    "position": [loc["lng"], loc["lat"]],
+                    "icon": "location",
+                }
+            )
+
+        place_markers = []
+        for place in self.places:
+            coords = _parse_location_coords(place)
+            if coords is not None:
+                lng, lat = coords
+                place_markers.append(
+                    {
+                        "name": place["name"],
+                        "position": [lng, lat],
+                        "icon": "place",
+                    }
+                )
+
+        center_marker = {
+            "name": result_text(
+                language, "result.map.best_point", "Best Meeting Point"
+            ),
+            "position": [self.center_point[0], self.center_point[1]],
+            "icon": "center",
+        }
+        all_markers = [center_marker] + location_markers + place_markers
+
+        location_distance_html = ""
+        for loc in self.locations:
+            distance = (
+                distance_meters(self.center_point, (loc["lng"], loc["lat"])) / 1000
+            )
+            distance_line = (
+                result_text(
+                    language,
+                    "result.transport.distance_item",
+                    "<strong>{name}</strong>: about <span class='distance'>{distance:.1f} km</span> from the midpoint",
+                    name=html.escape(loc["name"]),
+                    distance=distance,
+                )
+                if language == "en"
+                else (
+                    f"<strong>{html.escape(loc['name'])}</strong>: 距离中心点约 <span class='distance'>{distance:.1f} 公里</span>"
+                )
+            )
+            location_distance_html += (
+                f"<li><i class='bx bx-map'></i><span>{distance_line}</span></li>"
+            )
+
+        # LLM 动态生成交通与停车建议 (带超时保护)
+        participant_locations = self.participant_locations
+        if participant_locations is None:
+            participant_locations = [
+                loc.get("name", loc.get("formatted_address", "")) for loc in self.locations
+            ]
+        try:
+            transport_tips_html = await asyncio.wait_for(
+                recommendation_ai.generate_transport_tips(
+                    self.places,
+                    self.center_point,
+                    participant_locations,
+                    self.keywords,
+                    language=language,
+                ),
+                # 8 秒超时：deepseek-flash 会先推理几千 token，本地实测 5-42 秒不等，超时就用默认建议。
+                # ponytail: 只是限时；要真正变快，得给这个调用关掉推理（先查服务商文档）
+                timeout=8.0,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("LLM 交通建议生成超时，使用默认建议")
+            transport_tips_html = recommendation_ai.default_transport_tips(
+                self.keywords, language=language
+            )
+
+        place_cards_html = ""
+        for place in self.places:
+            rating = place.get("biz_ext", {}).get(
+                "rating",
+                result_text(language, "result.place.no_rating", "No rating yet")
+                if language == "en"
+                else "暂无评分",
+            )
+            address = place.get(
+                "address",
+                result_text(
+                    language, "result.place.unknown_address", "Address unavailable"
+                )
+                if language == "en"
+                else "地址未知",
+            )
+            business_hours = place.get(
+                "business_hours",
+                result_text(
+                    language, "result.place.unknown_hours", "Hours unavailable"
+                )
+                if language == "en"
+                else "营业时间未知",
+            )
+            if isinstance(business_hours, list) and business_hours:
+                business_hours = "; ".join(business_hours)
+            tel = place.get(
+                "tel",
+                result_text(
+                    language, "result.place.unknown_phone", "Phone unavailable"
+                )
+                if language == "en"
+                else "电话未知",
+            )
+
+            tags = place.get("tag", [])
+            if isinstance(tags, str):
+                tags = tags.split(";") if tags else []
+            elif not isinstance(tags, list):
+                tags = []
+
+            tags = [tag.strip() for tag in tags if tag.strip()] or [cfg["noun_singular"]]
+
+            matched_reqs = place.get("_matched_requirements", [])
+            confidence_map = place.get("_requirement_confidence", {})
+            match_tags = []
+            for req in matched_reqs:
+                confidence = confidence_map.get(req, "low")
+                if confidence == "high":
+                    icon = "bx-check-circle"
+                    tag_class = "match-tag-high"
+                    tooltip = (
+                        result_text(
+                            language, "result.match.verified", "Verified"
+                        )
+                        if language == "en"
+                        else "已验证"
+                    )
+                elif confidence == "medium":
+                    icon = "bx-check"
+                    tag_class = "match-tag-medium"
+                    tooltip = (
+                        result_text(
+                            language, "result.match.brand_signal", "Brand signal"
+                        )
+                        if language == "en"
+                        else "品牌特征"
+                    )
+                else:
+                    icon = "bx-question-mark"
+                    tag_class = "match-tag-low"
+                    tooltip = (
+                        result_text(
+                            language,
+                            "result.match.confirm",
+                            "Suggested, please confirm",
+                        )
+                        if language == "en"
+                        else "建议确认"
+                    )
+                label = translate_requirement_label(req, language)
+                match_tags.append((tag_class, tooltip, icon, label))
+
+            coords = _parse_location_coords(place)
+            distance_text = (
+                result_text(
+                    language, "result.place.unknown_distance", "Distance unavailable"
+                )
+                if language == "en"
+                else "未知距离"
+            )
+            map_link_coords = ""
+            if coords is not None:
+                lng, lat = coords
+                distance = distance_meters(self.center_point, (lng, lat))
+                distance_text = (
+                    f"{distance / 1000:.1f} km"
+                    if language == "en"
+                    else f"{distance / 1000:.1f} 公里"
+                )
+                map_link_coords = f"{lng},{lat}"
+
+            total_score = place.get("_score", 0)
+            score_title = (
+                result_text(
+                    language,
+                    "result.place.score_title",
+                    "Overall score: {score:.0f}/100",
+                    score=total_score,
+                )
+                if language == "en"
+                else f"综合评分: {total_score:.0f}/100"
+            )
+
+            navigation_query = urlencode({"position": map_link_coords, "name": place["name"]}, safe=",")
+            place_cards_html += _templates.get_template("place-card.html").render(
+                place=place,
+                cfg=cfg,
+                score_title=score_title,
+                rating=rating,
+                rating_label=result_text(language, "result.place.rating_label", "Rating") if language == "en" else "评分",
+                taste_fit=render_taste_fit(place),
+                address=address,
+                business_hours=business_hours,
+                tel=tel,
+                tags=tags,
+                match_tags=match_tags,
+                distance_text=distance_text,
+                navigation_url=f"https://uri.amap.com/marker?{navigation_query}",
+                navigate=result_text(language, "result.place.navigate", "Navigate") if language == "en" else "导航",
+            )
+
+        # 空状态设计：如果没有找到推荐结果
+        if not self.places:
+            place_cards_html = f"""
+            <div class="empty-state">
+                <i class='bx bx-coffee empty-state-icon'></i>
+                <h3 class="empty-state-title">{result_text(language, "result.empty.title", "No recommended {venues} found", venues=cfg["noun_plural"]) if language == "en" else f"暂无推荐{cfg['noun_plural']}"}</h3>
+                <p class="empty-state-description">
+                    {result_text(language, "result.empty.desc_line1", "We couldn't find any matching {venues} in the selected area.", venues=cfg["noun_plural"]) if language == "en" else f"很抱歉，在您指定的区域内未能找到符合条件的{cfg['noun_plural']}。"}<br>
+                    {result_text(language, "result.empty.desc_line2", "Try expanding the radius or adjusting your keywords.") if language == "en" else "建议扩大搜索范围或调整搜索关键词。"}
+                </p>
+                <a href="/public/meetspot_finder.html" class="btn-modern btn-primary-modern">
+                    <i class='bx bx-redo'></i>{result_text(language, "result.nav.research", "Search Again") if language == "en" else "重新搜索"}
+                </a>
+            </div>"""
+
+        # 读取设计token CSS内容，用于自包含HTML
+        design_tokens_css = ""
+        try:
+            tokens_css_path = Path(__file__).resolve().parents[1] / "static/css/design-tokens.css"
+            if tokens_css_path.exists():
+                design_tokens_css = tokens_css_path.read_text(encoding="utf-8")
+        except Exception as e:
+            logger.warning(f"无法读取design-tokens.css: {e}")
+
+        # Dynamically set CSS variables using MeetSpot brand colors
+        # 使用品牌色系统而非场所特定配色，确保一致性
+        dynamic_style = f"""
+        /* Design Tokens - Embedded for offline capability */
+        {design_tokens_css}
+
+        /* MeetSpot Brand Color System - 深海蓝+日落橙主题 */
+        :root {{
+            /* 主色：深海蓝系 - 沉稳、可信赖 */
+            --primary: var(--brand-primary, #0A4D68);
+            --primary-light: var(--brand-primary-light, #088395);
+            --primary-dark: var(--brand-primary-dark, #05445E);
+            /* 强调色：日落橙 - 温暖、活力 */
+            --accent: var(--brand-accent, #FF6B35);
+            --accent-light: var(--brand-accent-light, #FF8C61);
+            /* 次要色：薄荷绿 - 清新、平衡 */
+            --secondary: var(--brand-secondary, #06D6A0);
+            /* 中性色 */
+            --light: var(--neutral-50, #F8FAFC);
+            --dark: var(--neutral-900, #0F172A);
+            /* 功能色 */
+            --success: var(--brand-success, #0C8A5D);
+            --border-radius: var(--radius-lg, 12px);
+            --box-shadow: var(--shadow-lg, 0 8px 30px rgba(0, 0, 0, 0.12));
+            --transition: all 0.3s ease;
+
+            /* 场所特定装饰色（保留图标色，但不影响主色调） */
+            --venue-icon-bg: {cfg.get("theme_primary", "#0A4D68")};
+        }}"""
+
+        # 地图初始化脚本：根据 provider 切换 Amap / Google Maps
+        _map_load_error_text = (
+            result_text(language, "result.map.load_error", "Map failed to load")
+            if language == "en"
+            else "地图加载失败"
+        )
+        _best_point_text = (
+            result_text(language, "result.map.best_point", "Best Meeting Point")
+            if language == "en"
+            else "最佳会面点"
+        )
+        map_template = "google-map.html" if self.map_provider == "google" else "amap.html"
+        map_script_block = _templates.get_template(map_template).render(
+            markers=all_markers,
+            heat_cells=self.heat_cells or [],
+            center=self.center_point,
+            google_key=self.google_api_key or "",
+            amap=amap_browser_config(getattr(config, "amap", None)),
+            best_label=_best_point_text,
+            load_error=_map_load_error_text,
+        )
+
+        baidu_tongji_id = os.getenv("BAIDU_TONGJI_ID", "")
+        analytics_script = ""
+        if baidu_tongji_id:
+            analytics_script = (
+                "\n    <script>"
+                "\n    var _hmt = _hmt || [];"
+                "\n    (function() {"
+                '\n        var hm = document.createElement("script");'
+                f'\n        hm.src = {htmlsafe_json_dumps("https://hm.baidu.com/hm.js?" + baidu_tongji_id)};'
+                '\n        var s = document.getElementsByTagName("script")[0];'
+                "\n        s.parentNode.insertBefore(hm, s);"
+                "\n    })();"
+                "\n    </script>"
+            )
+
+        def label(key: str, english: str, chinese: str, **values: object) -> str:
+            default = english if language == "en" else chinese
+            return result_text(language, key, default, **values)
+
+        return _templates.get_template("page.html").render(
+            page=self, language=language, lang_attr=lang_attr,
+            label=label, cfg=cfg, year=datetime.now().year,
+            keyword_label=translate_keyword_label, primary_keyword=primary_keyword,
+            social_image_url=SOCIAL_IMAGE_URL, canonical_url=f"{BASE_URL}/",
+            meta_title=meta_title, meta_description=meta_description, meta_keywords=meta_keywords,
+            schema_graph=schema_graph, analytics_script=analytics_script, dynamic_style=dynamic_style,
+            search_process_html=search_process_html,
+            place_cards_html=place_cards_html, location_distance_html=location_distance_html,
+            transport_tips_html=transport_tips_html, map_script_block=map_script_block,
+        )
+
+
+def _parse_location_coords(place: Dict) -> Optional[Tuple[float, float]]:
+    """安全解析场所的 'lng,lat' 坐标字符串，格式非法时返回 None。"""
+    location_str = place.get("location")
+    if not isinstance(location_str, str) or "," not in location_str:
+        return None
+    parts = location_str.split(",")
+    if len(parts) != 2:
+        return None
+    try:
+        return float(parts[0].strip()), float(parts[1].strip())
+    except ValueError:
+        return None
+
+
+def _format_schema_payload(place: Dict, city_name: str) -> Dict:
+    """构建LocalBusiness schema所需数据."""
+    coords = _parse_location_coords(place)
+    lng, lat = coords if coords is not None else (None, None)
+
+    biz_ext = place.get("biz_ext", {}) or {}
+    return {
+        "name": place.get("name", ""),
+        "address": place.get("address", ""),
+        "city": city_name,
+        "lat": lat,
+        "lng": lng,
+        "rating": biz_ext.get("rating", 4.5),
+        "review_count": biz_ext.get("review_count", 100),
+        "price_range": biz_ext.get("cost", "¥¥"),
+    }
+
+def taste_reason(place: Dict) -> str:
+    taste = place["_taste"]
+    worst = pct_to_rank(taste["fair_pct"], taste["pool"])
+    becauses = [
+        f"{p['name']} via {p['because']['name']}"
+        for p in taste["people"]
+        if p.get("because")
+    ]
+    reason = f"Works for everyone: nobody ranks it below #{worst} of {taste['pool']} nearby options."
+    if becauses:
+        reason += " " + "; ".join(becauses) + "."
+    return reason
+
+def render_taste_fit(place: Dict) -> str:
+    taste = place.get("_taste")
+    if not taste:
+        return ""
+    rows = []
+    for p in taste["people"]:
+        pct = round(p["pct"] * 100)
+        rank = pct_to_rank(p["pct"], taste["pool"])
+        because = (
+            f" <span class='taste-because'>· {html.escape(p['because']['name'])}</span>"
+            if p.get("because")
+            else ""
+        )
+        rows.append(
+            f"<div class='taste-fit-row'><span class='taste-fit-name'>{html.escape(p['name'])}</span>"
+            f"<span class='taste-fit-bar'><span style='width:{pct}%'></span></span>"
+            f"<span class='taste-fit-pct'>#{rank}/{taste['pool']}{because}</span></div>"
+        )
+    return f"<div class='taste-fit' title='Where each person ranks this place among nearby options (Qloo)'>{''.join(rows)}</div>"
+
+def top_heat_cells(
+    fair_heat: Dict[str, Dict], center: Tuple[float, float], limit: int = 150
+) -> List[Dict]:
+    """地图热力层只画中心点 3km 内热度最高的格子，控制页面体积。"""
+    lng0, lat0 = center
+    near = [
+        c
+        for c in fair_heat.values()
+        if abs(c["lat"] - lat0) < 0.027 and abs(c["lng"] - lng0) < 0.035
+    ]
+    near.sort(key=lambda c: -c["heat"])
+    return [
+        {"lat": c["lat"], "lng": c["lng"], "heat": round(c["heat"], 3)}
+        for c in near[:limit]
+    ]
+
+def render_taste_html(
+    people: List[Dict], taste: Optional[Dict], fair_heat: Dict[str, Dict]
+) -> str:
+    """结果页的"Group taste"卡片：每人被识别成了什么、共同点、被刻意排除的店。"""
+    if not people:
+        return ""
+    person_rows = []
+    for p in people:
+        chips = "".join(
+            f"<span class='taste-chip'>{html.escape(i['name'])}<em>{html.escape(i['kind'] or '')}</em></span>"
+            for i in p["items"]
+        ) or "<span class='taste-muted'>no preference</span>"
+        missed = (
+            f"<span class='taste-muted'>not recognized: {html.escape(', '.join(p['unresolved']))}</span>"
+            if p["unresolved"]
+            else ""
+        )
+        person_rows.append(
+            f"<div class='taste-person'><strong>{html.escape(p['name'])}</strong>{chips}{missed}</div>"
+        )
+
+    blocks = ["".join(person_rows)]
+    if taste:
+        blocks.append(
+            f"<p class='taste-note'>Ranked {taste['candidate_count']} nearby places by the "
+            "least-satisfied person, so nobody gets dragged somewhere they would dislike.</p>"
+        )
+        if taste["common_ground"]:
+            blocks.append(
+                "<p class='taste-note'><strong>What you have in common:</strong> "
+                + html.escape(", ".join(taste["common_ground"]))
+                + "</p>"
+            )
+        for x in taste["excluded"]:
+            blocks.append(
+                f"<p class='taste-excluded'><i class='bx bx-block'></i><strong>{html.escape(x['name'])}</strong> "
+                f"scores well on average, but {html.escape(x['unhappy_person'])} ranks it only "
+                f"#{x['unhappy_rank']} of {taste['candidate_count']}, so it was left out.</p>"
+            )
+    else:
+        blocks.append(
+            "<p class='taste-note'>Taste ranking was unavailable for this search; "
+            "showing the standard recommendations.</p>"
+        )
+    if fair_heat:
+        blocks.append(
+            "<p class='taste-note'>Green shading on the map marks blocks where "
+            "everyone's tastes overlap.</p>"
+        )
+    return (
+        "<div class='card glass-card taste-card'><h2 class='section-title'>"
+        "<i class='bx bx-heart-circle'></i>Group taste "
+        "<span class='taste-powered'>powered by Qloo</span></h2>"
+        + "".join(blocks)
+        + "</div>"
+    )
+
+def render_agent_html(locations: List[str], keywords: str, tastes: List[str]) -> str:
+    """"Ask the agent" 卡片：同一组人交给 MeetSpotAgent（LLM + group_taste_rank 工具）再跑一遍，
+        展示它调用了哪些工具和它写的推荐理由。agent 约要一分钟，所以是按钮触发，不是默认路径。"""
+    payload = json.dumps(
+        {"locations": locations, "keywords": keywords, "tastes": tastes, "language": "en"}
+    ).replace("</", "<\\/")
+    return (
+        "<div class='card glass-card agent-card'><h2 class='section-title'>"
+        "<i class='bx bx-bot'></i>Ask the agent</h2>"
+        "<p class='taste-note'>Hand the same group to MeetSpot's AI agent. It plans its own steps, "
+        "calls Qloo through a group-taste tool, and explains its pick person by person. "
+        "Takes about a minute.</p>"
+        "<button type='button' class='agent-run' id='agentRun'><i class='bx bx-play-circle'></i>"
+        "Ask the agent</button>"
+        "<ol class='agent-steps' id='agentSteps' hidden></ol>"
+        "<div class='agent-answer' id='agentAnswer' hidden></div>"
+        f"<script type='application/json' id='agentPayload'>{payload}</script>"
+        "<script>" + _templates.get_template("ask-agent.js").render() + "</script>"
+        "</div>"
+    )
+
+def render_commute_check(
+    commute_check: Optional[Dict], language: str
+) -> str:
+    """把 _verify_commute_fairness 的核验记录渲染成推理链里的一段 HTML。
+
+        commute_check 为 None（未提供通勤预算、或核验因任何原因被跳过）时返回空字符串，
+        Step 2 的其余内容不受影响 -- 这是这个功能对没有用到它的请求保持零视觉差异的地方。
+        """
+    if not commute_check or not commute_check.get("attempts"):
+        return ""
+
+    is_en = language == "en"
+    heading = (
+        "Real commute-time fairness check" if is_en else "真实通勤时间公平性核验"
+    )
+    mode_label = html.escape(commute_check.get("transport_mode", "TRANSIT"))
+    intro = (
+        f"Straight-line distance can hide unfair commutes. Checked real {mode_label.lower()} "
+        "time for each candidate center against everyone's stated budget:"
+        if is_en
+        else f"直线距离会掩盖真实通勤的不公平，已用真实{mode_label}通勤时间核验每个候选中心点是否符合所有人的预算："
+    )
+
+    attempt_blocks = []
+    for attempt in commute_check["attempts"]:
+        accepted = attempt.get("accepted", False)
+        status_class = "accepted" if accepted else "rejected"
+        status_text = (
+            ("Accepted" if is_en else "通过")
+            if accepted
+            else ("Rejected" if is_en else "淘汰")
+        )
+        violation_participants = {
+            v["participant"] for v in attempt.get("violations", [])
+        }
+        duration_spans = []
+        for d in attempt.get("durations", []):
+            over_budget = d["participant"] in violation_participants
+            minutes_text = (
+                f"{d['duration_minutes']:.0f}min"
+                if d.get("duration_minutes") is not None
+                else ("no route" if is_en else "无可用路线")
+            )
+            span_class = "over-budget" if over_budget else ""
+            duration_spans.append(
+                f"<span class='{span_class}'>{html.escape(d['participant'])}: {minutes_text}</span>"
+            )
+        attempt_blocks.append(
+            f"""
+            <div class="ai-commute-attempt {status_class}">
+                <div class="ai-commute-attempt-label">
+                    {html.escape(attempt.get("label", ""))}{f" · taste overlap {attempt['taste_heat'] * 100:.0f}%" if attempt.get("taste_heat") is not None else ""}
+                    <span class="ai-commute-status {status_class}">{status_text}</span>
+                </div>
+                <div class="ai-commute-durations">{"".join(duration_spans)}</div>
+            </div>"""
+        )
+
+    return f"""
+            <div class="ai-algo-box">
+                <div class="ai-algo-label">{heading}</div>
+                <div class="ai-algo-note">{intro}</div>
+                {"".join(attempt_blocks)}
+            </div>"""
+
+def _generate_search_process(
+    locations: List[Dict],
+    center_point: Tuple[float, float],
+    user_requirements: str,
+    keywords: str,
+    places: List[Dict] = None,  # 新增：传入推荐结果用于显示评分详情
+    language: str = "zh",
+    commute_check: Optional[
+        Dict
+    ] = None,  # 真实通勤时间核验记录（见 _verify_commute_fairness）
+) -> str:
+    language = normalize_language(language)
+    primary_keyword = get_primary_keyword(keywords)
+    cfg = get_display_config(primary_keyword, language)
+    keyword_label = translate_keyword_label(primary_keyword, language)
+    search_steps = []
+
+    # Step 1: 位置分析 - 显示坐标信息
+    location_analysis = "<div class='ai-location-list'>"
+    for idx, loc in enumerate(locations):
+        lng, lat = loc.get("lng", 0), loc.get("lat", 0)
+        location_analysis += f"""
+            <div class='ai-location-item'>
+                <span class='ai-loc-num'>{idx + 1}</span>
+                <div class='ai-loc-info'>
+                    <strong>{html.escape(loc["name"])}</strong>
+                    <span class='ai-coords'>({lat:.4f}°N, {lng:.4f}°E)</span>
+                </div>
+            </div>"""
+    location_analysis += "</div>"
+    search_steps.append(
+        {
+            "icon": "bx-map-pin",
+            "title": "Step 1: Address Parsing & Geocoding"
+            if language == "en"
+            else "Step 1: 位置解析与地理编码",
+            "content": (
+                f"<p>Resolved coordinates for <span class='highlight-text'>{len(locations)}</span> participant locations. Preparing midpoint calculation...</p>{location_analysis}"
+                if language == "en"
+                else f"<p>成功解析 <span class='highlight-text'>{len(locations)}</span> 个地点坐标，准备计算最优会面点...</p>{location_analysis}"
+            ),
+        }
+    )
+
+    # Step 2: 智能中点计算 - 显示球面几何算法
+    center_lat, center_lng = center_point[1], center_point[0]
+    algo_type = (
+        (
+            "spherical midpoint algorithm"
+            if len(locations) == 2
+            else "multi-point centroid algorithm"
+        )
+        if language == "en"
+        else ("球面几何中点算法" if len(locations) == 2 else "多点质心算法")
+    )
+    step2_note = (
+        "Uses spherical geometry to find the true great-circle midpoint, which is fairer than simple averaging."
+        if len(locations) == 2 and language == "en"
+        else (
+            f"Computes the geographic centroid of {len(locations)} locations to keep travel fair for everyone."
+            if language == "en"
+            else (
+                "采用球面几何学计算两点间的真实大圆中点，比简单平均更精确"
+                if len(locations) == 2
+                else f"计算{len(locations)}个位置的地理质心，确保对所有人公平"
+            )
+        )
+    )
+    search_steps.append(
+        {
+            "icon": "bx-math",
+            "title": "Step 2: Midpoint Calculation"
+            if language == "en"
+            else "Step 2: 智能中点计算",
+            "content": f"""
+            <p>{"Using" if language == "en" else "使用"} <span class='highlight-text'>{algo_type}</span> {"to calculate the best shared meeting point:" if language == "en" else "计算最优会面点："}</p>
+            <div class="ai-algo-box">
+                <div class="ai-algo-formula">
+                    <i class='bx bx-target-lock'></i>
+                    <div>
+                        <span class="ai-algo-label">{"Midpoint coordinates" if language == "en" else "最佳会面点坐标"}</span>
+                        <span class="ai-algo-value">{center_lat:.6f}°N, {center_lng:.6f}°E</span>
+                    </div>
+                </div>
+                <div class="ai-algo-note">
+                    {step2_note}
+                </div>
+            </div>
+            {render_commute_check(commute_check, language)}
+            <div class="map-operation-animation">
+                <div class="map-bg"></div> <div class="map-cursor"></div> <div class="map-search-indicator"></div>
+            </div>""",
+        }
+    )
+
+    # Step 3: 需求解析 - 显示三层匹配机制
+    requirement_analysis = ""
+    if user_requirements:
+        requirement_keywords_map = {
+            "停车": ["停车", "车位", "停车场"],
+            "安静": ["安静", "环境好", "氛围"],
+            "商务": ["商务", "会议", "办公"],
+            "交通": ["交通", "地铁", "公交"],
+            "WiFi": ["wifi", "无线", "网络"],
+            "包间": ["包间", "私密", "独立"],
+        }
+        detected_requirements = [
+            key
+            for key, kw_list in requirement_keywords_map.items()
+            if any(kw.lower() in user_requirements.lower() for kw in kw_list)
+        ]
+        if detected_requirements:
+            req_tags = "".join(
+                [
+                    f"<span class='ai-req-tag'>{translate_requirement_label(req, language)}</span>"
+                    for req in detected_requirements
+                ]
+            )
+            q = "&quot;"
+            if language == "en":
+                req_intro = f"From your request {q}<em>{html.escape(user_requirements)}</em>{q}, MeetSpot detected:"
+            else:
+                req_intro = (
+                    f"从您的需求 {q}<em>{html.escape(user_requirements)}</em>{q} 中识别到："
+                )
+            l1_name = "POI tag match" if language == "en" else "POI标签匹配"
+            l1_conf = "high confidence" if language == "en" else "高置信度"
+            l2_name = (
+                "brand knowledge match" if language == "en" else "品牌知识库匹配"
+            )
+            l2_conf = "medium confidence" if language == "en" else "中置信度"
+            l3_name = "venue-type inference" if language == "en" else "场所类型推断"
+            l3_conf = "low confidence" if language == "en" else "低置信度"
+            requirement_analysis = f"""
+                <p>{req_intro}</p>
+                <div class="ai-req-detected">{req_tags}</div>
+                <div class="ai-matching-layers">
+                    <div class="ai-layer">
+                        <span class="ai-layer-badge high">Layer 1</span>
+                        <span>{l1_name} <span class="ai-layer-conf">{l1_conf}</span></span>
+                    </div>
+                    <div class="ai-layer">
+                        <span class="ai-layer-badge medium">Layer 2</span>
+                        <span>{l2_name} <span class="ai-layer-conf">{l2_conf}</span></span>
+                    </div>
+                    <div class="ai-layer">
+                        <span class="ai-layer-badge low">Layer 3</span>
+                        <span>{l3_name} <span class="ai-layer-conf">{l3_conf}</span></span>
+                    </div>
+                </div>"""
+        else:
+            requirement_analysis = (
+                f"<p>No specific requirement keywords were detected, so MeetSpot will recommend the best {cfg['noun_plural']} based on overall scoring.</p>"
+                if language == "en"
+                else f"<p>未检测到特定需求关键词，将基于综合评分推荐最佳{cfg['noun_plural']}。</p>"
+            )
+    else:
+        requirement_analysis = (
+            f"<p>No special requirements were provided, so MeetSpot will use its multi-factor scoring system to rank the best {cfg['noun_plural']}.</p>"
+            if language == "en"
+            else f"<p>未提供特殊需求，将使用多维度评分系统推荐{cfg['noun_plural']}。</p>"
+        )
+    search_steps.append(
+        {
+            "icon": "bx-brain",
+            "title": "Step 3: Requirement Analysis"
+            if language == "en"
+            else "Step 3: 需求语义解析",
+            "content": requirement_analysis,
+        }
+    )
+
+    # Step 4: 场所检索
+    search_places_explanation = f"""
+        <p>{f'Searching for {html.escape(keyword_label)} within a <span class="highlight-text">2 km</span> radius around the midpoint...' if language == "en" else f'以最佳会面点为圆心，在 <span class="highlight-text">2公里</span> 范围内检索 "{html.escape(primary_keyword)}" 相关场所...'}</p>
+        <div class="search-animation">
+            <div class="radar-circle"></div> <div class="radar-circle"></div> <div class="radar-circle"></div>
+            <div class="center-point"></div>
+        </div>"""
+    search_steps.append(
+        {
+            "icon": "bx-search-alt",
+            "title": "Step 4: POI Search"
+            if language == "en"
+            else "Step 4: POI检索",
+            "content": search_places_explanation,
+        }
+    )
+
+    # Step 5: 智能评分 - 显示评分维度
+    ranking_explanation = f"""
+        <p>{'Using the <span class="highlight-text">V2 multi-factor scoring system</span> to rank candidate venues:' if language == "en" else '使用 <span class="highlight-text">V2 多维度评分系统</span> 对候选场所进行智能排序：'}</p>
+        <div class="ai-score-dimensions">
+            <div class="ai-dim">
+                <div class="ai-dim-header">
+                    <span class="ai-dim-name">{"Base score" if language == "en" else "基础分"}</span>
+                    <span class="ai-dim-max">{"30 pts" if language == "en" else "30分"}</span>
+                </div>
+                <div class="ai-dim-bar"><div class="ai-dim-fill" style="width: 100%;"></div></div>
+                <span class="ai-dim-desc">{"venue rating × 6" if language == "en" else "商家评分 × 6"}</span>
+            </div>
+            <div class="ai-dim">
+                <div class="ai-dim-header">
+                    <span class="ai-dim-name">{"Distance score" if language == "en" else "距离分"}</span>
+                    <span class="ai-dim-max">{"25 pts" if language == "en" else "25分"}</span>
+                </div>
+                <div class="ai-dim-bar"><div class="ai-dim-fill" style="width: 83%;"></div></div>
+                <span class="ai-dim-desc">{"non-linear decay, full score within 500m" if language == "en" else "非线性衰减，500m内满分"}</span>
+            </div>
+            <div class="ai-dim">
+                <div class="ai-dim-header">
+                    <span class="ai-dim-name">{"Popularity score" if language == "en" else "热度分"}</span>
+                    <span class="ai-dim-max">{"20 pts" if language == "en" else "20分"}</span>
+                </div>
+                <div class="ai-dim-bar"><div class="ai-dim-fill" style="width: 67%;"></div></div>
+                <span class="ai-dim-desc">{"review volume (log) + photo count" if language == "en" else "评论数(log) + 图片数"}</span>
+            </div>
+            <div class="ai-dim">
+                <div class="ai-dim-header">
+                    <span class="ai-dim-name">{"Scenario score" if language == "en" else "场景分"}</span>
+                    <span class="ai-dim-max">{"15 pts" if language == "en" else "15分"}</span>
+                </div>
+                <div class="ai-dim-bar"><div class="ai-dim-fill" style="width: 50%;"></div></div>
+                <span class="ai-dim-desc">{"keyword relevance" if language == "en" else "关键词匹配度"}</span>
+            </div>
+            <div class="ai-dim">
+                <div class="ai-dim-header">
+                    <span class="ai-dim-name">{"Requirement score" if language == "en" else "需求分"}</span>
+                    <span class="ai-dim-max">{"10 pts" if language == "en" else "10分"}</span>
+                </div>
+                <div class="ai-dim-bar"><div class="ai-dim-fill" style="width: 33%;"></div></div>
+                <span class="ai-dim-desc">{"three-layer matching engine" if language == "en" else "三层匹配算法"}</span>
+            </div>
+        </div>"""
+    search_steps.append(
+        {
+            "icon": "bx-calculator",
+            "title": "Step 5: Multi-factor Scoring"
+            if language == "en"
+            else "Step 5: 多维度智能评分",
+            "content": ranking_explanation,
+        }
+    )
+
+    # Step 6: 评分结果 - 显示Top 3场所的评分详情
+    if places and len(places) > 0:
+        top_places_html = "<div class='ai-top-results'>"
+        for idx, place in enumerate(places[:3]):
+            name = place.get("name", "未知")
+            total_score = place.get("_score", 0)
+            breakdown = place.get("_score_breakdown", {})
+            matched_reqs = place.get("_matched_requirements", [])
+            confidence_map = place.get("_requirement_confidence", {})
+
+            # 评分详情（兼容历史 *_score 键与 ranking.py 输出的短键）
+            base = breakdown.get("base_score", breakdown.get("base", 0))
+            dist = breakdown.get("distance_score", breakdown.get("distance", 0))
+            pop = breakdown.get("popularity_score", breakdown.get("popularity", 0))
+            scene = breakdown.get("scenario_score", breakdown.get("scenario", 0))
+            req = breakdown.get("requirement_score", breakdown.get("requirement", 0))
+
+            # 需求匹配标签
+            req_badges = ""
+            if matched_reqs:
+                for r in matched_reqs[:3]:
+                    conf = confidence_map.get(r, "low")
+                    req_badges += f"<span class='ai-conf-badge {html.escape(conf)}'>{html.escape(translate_requirement_label(r, language))}</span>"
+
+            medal = ["🥇", "🥈", "🥉"][idx]
+            top_places_html += f"""
+                <div class="ai-place-result">
+                    <div class="ai-place-rank">{medal}</div>
+                    <div class="ai-place-info">
+                        <div class="ai-place-name">{html.escape(name)}</div>
+                        <div class="ai-place-score">
+                            <span class="ai-total-score">{total_score:.0f}</span><span class="ai-score-max">/100</span>
+                        </div>
+                    </div>
+                    <div class="ai-place-breakdown">
+                        <span title="{"Base score" if language == "en" else "基础分"}">⭐{base:.0f}</span>
+                        <span title="{"Distance score" if language == "en" else "距离分"}">📍{dist:.0f}</span>
+                        <span title="{"Popularity score" if language == "en" else "热度分"}">🔥{pop:.0f}</span>
+                        <span title="{"Scenario score" if language == "en" else "场景分"}">🎯{scene:.0f}</span>
+                        <span title="{"Requirement score" if language == "en" else "需求分"}">✓{req:.0f}</span>
+                    </div>
+                    {f'<div class="ai-place-reqs">{req_badges}</div>' if req_badges else ""}
+                </div>"""
+        top_places_html += "</div>"
+        search_steps.append(
+            {
+                "icon": "bx-trophy",
+                "title": "Step 6: Final Recommendations"
+                if language == "en"
+                else "Step 6: 推荐结果",
+                "content": (
+                    f"<p>After scoring all candidates, MeetSpot recommends these top meeting options:</p>{top_places_html}"
+                    if language == "en"
+                    else f"<p>经过智能评分，为您推荐以下最佳会面地点：</p>{top_places_html}"
+                ),
+            }
+        )
+    else:
+        search_steps.append(
+            {
+                "icon": "bx-trophy",
+                "title": "Step 6: Final Recommendations"
+                if language == "en"
+                else "Step 6: 推荐结果",
+                "content": (
+                    f"<p>Generating {cfg['noun_plural']} recommendations...</p>"
+                    if language == "en"
+                    else f"<p>正在生成{cfg['noun_plural']}推荐结果...</p>"
+                ),
+            }
+        )
+
+    search_process_html = ""
+    for idx, step in enumerate(search_steps):
+        search_process_html += f"""
+            <div class="process-step" data-step="{idx + 1}">
+                <div class="step-icon"><i class='bx {step["icon"]}'></i><div class="step-number">{idx + 1}</div></div>
+                <div class="step-content"><h3 class="step-title">{step["title"]}</h3><div class="step-details">{step["content"]}</div></div>
+            </div>"""
+
+    search_process_javascript = """
+        <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const steps = document.querySelectorAll('.process-step');
+            let currentStep = 0;
+            function showNextStep() {
+                if (currentStep < steps.length) {
+                    steps[currentStep].classList.add('active');
+                    currentStep++;
+                    setTimeout(showNextStep, 1500);
+                }
+            }
+            setTimeout(showNextStep, 500);
+        });
+        </script>"""
+    return f"""
+        <div class="card glass-card search-process-card">
+            <details class="ai-thinking-details">
+                <summary class="ai-thinking-summary">
+                    <div class="ai-brain-icon">
+                        <i class='bx bx-brain'></i>
+                    </div>
+                    <div class="ai-thinking-content">
+                        <div class="ai-thinking-header">
+                            <span class="ai-thinking-title">{"AI Search Process" if language == "en" else "AI 搜索过程"}</span>
+                            <span class="ai-thinking-badge">Explainable</span>
+                        </div>
+                        <span class="ai-thinking-hint">{"Expand to inspect the agent reasoning flow" if language == "en" else "点击展开 Agent 思维链可视化"}</span>
+                    </div>
+                    <div class="ai-thinking-expand">
+                        <span class="expand-text">{"Expand" if language == "en" else "展开"}</span>
+                        <span class="collapse-text">{"Collapse" if language == "en" else "收起"}</span>
+                        <i class='bx bx-chevron-down ai-thinking-arrow'></i>
+                    </div>
+                </summary>
+                <div class="search-process">{search_process_html}</div>
+            </details>
+            {search_process_javascript}
+        </div>"""
+def format_result_text(
+    locations: List[Dict],
+    places: List[Dict],
+    html_path: str,
+    keywords: str,
+    fallback_used: bool = False,
+    fallback_keyword: str = None,
+    skipped_locations: Optional[List[str]] = None,
+    language: str = "zh",
+) -> str:
+    language = normalize_language(language)
+    primary_keyword = get_primary_keyword(keywords)
+    cfg = get_display_config(primary_keyword, language)
+    num_places = len(places)
+
+    if language == "en":
+        result = [
+            f"## Found {num_places} {cfg['noun_plural']} that work well for your meetup",
+            "",
+        ]
+    else:
+        result = [
+            f"## 已为您找到{num_places}家适合会面的{cfg['noun_plural']}",
+            "",
+        ]
+
+    # 添加 Fallback 提示
+    if fallback_used and fallback_keyword:
+        if language == "en":
+            result.append(
+                f'> Note: "{translate_keyword_label(keywords, language)}" was not found, so nearby "{translate_keyword_label(fallback_keyword, language)}" venues were recommended instead.'
+            )
+        else:
+            result.append(
+                f"> 提示：未找到「{keywords}」相关场所，已为您推荐附近的「{fallback_keyword}」"
+            )
+        result.append("")
+
+    # 添加地址解析失败的提示
+    if skipped_locations:
+        skipped_text = "、".join(skipped_locations)
+        if language == "en":
+            result.append(
+                f"> Note: {len(skipped_locations)} address(es) could not be parsed and were skipped: {skipped_text}"
+            )
+        else:
+            result.append(
+                f"> 注意：{len(skipped_locations)} 个地址解析失败，已跳过：{skipped_text}"
+            )
+        result.append("")
+
+    result.append(
+        f"### Recommended {cfg['noun_plural']}:"
+        if language == "en"
+        else f"### 推荐{cfg['noun_plural']}:"
+    )
+    for i, place in enumerate(places):
+        rating = place.get("biz_ext", {}).get(
+            "rating", "No rating yet" if language == "en" else "暂无评分"
+        )
+        address = place.get(
+            "address", "Address unavailable" if language == "en" else "地址未知"
+        )
+        result.append(
+            f"{i + 1}. **{place['name']}** (Rating: {rating})"
+            if language == "en"
+            else f"{i + 1}. **{place['name']}** (评分: {rating})"
+        )
+        result.append(
+            f"   Address: {address}" if language == "en" else f"   地址: {address}"
+        )
+        result.append("")
+
+    html_file_basename = os.path.basename(html_path)
+    result.append(
+        f"HTML page: {html_file_basename}"
+        if language == "en"
+        else f"HTML页面: {html_file_basename}"
+    )
+    result.append(
+        f"Open it in a browser to view the detailed map and {cfg['noun_plural']} information."
+        if language == "en"
+        else f"可在浏览器中打开查看详细地图和{cfg['noun_plural']}信息。"
+    )
+
+    return "\n".join(result)

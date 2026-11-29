@@ -2,8 +2,8 @@ import asyncio
 import time
 
 import api.index
-from api.index import MeetSpotRequest, assess_request_complexity
-from app.tool.base import ToolResult
+from api.recommendations import MeetSpotRequest, assess_request_complexity
+from app.tool.meetspot_recommender import RecommendationResult
 
 
 def _complex_request():
@@ -37,7 +37,7 @@ def test_agent_module_enabled():
 def test_complex_request_routes_to_agent():
     request = _complex_request()
 
-    complexity = assess_request_complexity(request)
+    complexity = assess_request_complexity(request, agent_available=True)
 
     assert complexity["use_agent"] is True
     assert complexity["complexity_score"] >= 40
@@ -49,7 +49,7 @@ def test_simple_request_routes_to_rule():
         keywords="咖啡馆",
     )
 
-    complexity = assess_request_complexity(request)
+    complexity = assess_request_complexity(request, agent_available=True)
 
     assert complexity["use_agent"] is False
 
@@ -84,8 +84,9 @@ def test_agent_failure_falls_back_to_rule_mode(monkeypatch):
             raise RuntimeError("LLM 不可用")
 
     async def fake_execute(self, **kwargs):
-        return ToolResult(
-            output="## 已为您找到2家适合会面的咖啡馆\nHTML页面: workspace/js_src/place_recommendation_test.html"
+        return RecommendationResult(
+            html_url="/workspace/js_src/place_recommendation_test.html",
+            output="## 已为您找到2家适合会面的咖啡馆"
         )
 
     monkeypatch.setattr(api.index, "config", _fake_config())
@@ -101,3 +102,4 @@ def test_agent_failure_falls_back_to_rule_mode(monkeypatch):
     assert result["success"] is True
     assert result["mode"] == "rule_llm"
     assert "已为您找到2家适合会面的咖啡馆" in result["output"]
+    assert result["html_url"] == "/workspace/js_src/place_recommendation_test.html"

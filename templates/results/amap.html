@@ -1,0 +1,81 @@
+
+    <script type="text/javascript">
+        var markersData = {{ markers|tojson }};
+        window._AMapSecurityConfig = { securityJsCode: {{ amap.security_js_code|js_string }} };
+        window.onload = function() {
+            var script = document.createElement('script');
+            script.type = 'text/javascript';
+            script.src = 'https://webapi.amap.com/loader.js';
+            script.onload = function() {
+                AMapLoader.load({
+                    key: {{ amap.api_key|js_string }},
+                    version: "2.0",
+                    plugins: ["AMap.Scale", "AMap.ToolBar"],
+                    AMapUI: { version: "1.1", plugins: ["overlay/SimpleMarker"] }
+                })
+                .then(function(AMap) { initMap(AMap); })
+                .catch(function(e) { console.error({{ (load_error ~ ':')|js_string }}, e); });
+            };
+            document.body.appendChild(script);
+            animateCafeCards();
+        };
+        function initMap(AMap) {
+            var map = new AMap.Map('map', {
+                zoom: 12, center: [{{ center[0] }}, {{ center[1] }}],
+                resizeEnable: true, viewMode: '3D'
+            });
+            map.addControl(new AMap.ToolBar()); map.addControl(new AMap.Scale());
+            var mapMarkers = [];
+            markersData.forEach(function(item) {
+                var markerContent, position = new AMap.LngLat(item.position[0], item.position[1]);
+                var color = '#e74c3c';
+                var labelText = '';
+                if (item.icon === 'center') {
+                    color = '#06D6A0';
+                    labelText = {{ best_label|js_string }};
+                } else if (item.icon === 'location') {
+                    color = '#0A4D68';
+                    labelText = item.label;
+                }
+                if (item.icon === 'center' || item.icon === 'location') {
+                    markerContent = document.createElement('div');
+                    markerContent.style.cssText = 'display:flex;flex-direction:column;align-items:center;';
+                    var dot = document.createElement('div');
+                    dot.style.cssText = `background-color:${color};width:28px;height:28px;border-radius:14px;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.3);`;
+                    markerContent.appendChild(dot);
+                    markerContent.appendChild(mapTextNode(labelText, 'background:white;padding:4px 8px;border-radius:4px;margin-top:4px;font-size:12px;font-weight:bold;color:#333;box-shadow:0 2px 6px rgba(0,0,0,0.15);white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis;'));
+                } else {
+                    markerContent = `<div style="background-color: #FF6B35; width: 24px; height: 24px; border-radius: 12px; border: 2px solid white; box-shadow: 0 0 5px rgba(0,0,0,0.3);"></div>`;
+                }
+                var marker = new AMap.Marker({
+                    position: position, content: markerContent,
+                    title: item.name, anchor: 'center', offset: new AMap.Pixel(0, item.icon === 'place' ? 0 : -20)
+                });
+                var infoWindow = new AMap.InfoWindow({
+                    content: mapTextNode(item.name, 'padding:10px;font-size:14px;'),
+                    offset: new AMap.Pixel(0, -12)
+                });
+                marker.on('click', function() { infoWindow.open(map, marker.getPosition()); });
+                mapMarkers.push(marker);
+                marker.setMap(map);
+            });
+            if (markersData.length > 1) {
+                var pathCoordinates = [];
+                markersData.filter(item => item.icon !== 'place').forEach(function(item) {
+                    pathCoordinates.push(new AMap.LngLat(item.position[0], item.position[1]));
+                });
+                if (pathCoordinates.length > 1) {
+                    var polyline = new AMap.Polyline({
+                        path: pathCoordinates, strokeColor: '#0A4D68', strokeWeight: 4,
+                        strokeStyle: 'dashed', strokeDasharray: [5, 5], lineJoin: 'round'
+                    });
+                    polyline.setMap(map);
+                }
+            }
+            if (mapMarkers.length > 0) {
+                 map.setFitView(mapMarkers);
+            }
+        }
+{% include 'map-text.js' %}
+{% include 'cards.js' %}
+    </script>
