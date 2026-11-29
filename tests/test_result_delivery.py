@@ -50,6 +50,30 @@ def test_recommendation_url_serves_the_ranked_venue(monkeypatch, tmp_path, lang,
     assert page.status_code == 200 and "text/html" in page.headers["content-type"]
     assert "Station Coffee" in page.text and map_script in page.text
     assert "server-fixture" not in page.text
+    assert "⭐28" in page.text and "📍25" in page.text
+
+
+def test_result_page_handles_missing_or_malformed_venue_coordinates(monkeypatch):
+    import asyncio
+    from app import result_page
+
+    async def transport(*args, **kwargs):
+        return "<li>Tips</li>"
+
+    monkeypatch.setattr(recommendation_ai, "generate_transport_tips", transport)
+    html_output = asyncio.run(result_page.ResultPage(
+        locations=[{"name": "A", "formatted_address": "Addr A", "lng": 116.3, "lat": 39.9}],
+        places=[
+            {"name": "No Coord Cafe", "address": "Addr 1", "location": "", "biz_ext": {"rating": "4.5"}},
+            {"name": "Bad Coord Cafe", "address": "Addr 2", "location": "invalid", "biz_ext": {"rating": "4.2"}},
+        ],
+        center_point=(116.3, 39.9),
+        user_requirements="",
+        keywords="咖啡馆",
+        language="zh",
+    ).render())
+    assert "No Coord Cafe" in html_output and "Bad Coord Cafe" in html_output
+    assert "未知距离" in html_output
 
 
 def test_transport_advice_renders_model_text_as_text(monkeypatch):

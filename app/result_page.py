@@ -169,12 +169,13 @@ class ResultPage:
 
         place_markers = []
         for place in self.places:
-            lng_str, lat_str = place.get("location", ",").split(",")
-            if lng_str and lat_str:
+            coords = _parse_location_coords(place)
+            if coords is not None:
+                lng, lat = coords
                 place_markers.append(
                     {
                         "name": place["name"],
-                        "position": [float(lng_str), float(lat_str)],
+                        "position": [lng, lat],
                         "icon": "place",
                     }
                 )
@@ -318,7 +319,7 @@ class ResultPage:
                 label = translate_requirement_label(req, language)
                 match_tags.append((tag_class, tooltip, icon, label))
 
-            lng_str, lat_str = place.get("location", ",").split(",")
+            coords = _parse_location_coords(place)
             distance_text = (
                 result_text(
                     language, "result.place.unknown_distance", "Distance unavailable"
@@ -327,8 +328,8 @@ class ResultPage:
                 else "未知距离"
             )
             map_link_coords = ""
-            if lng_str and lat_str:
-                lng, lat = float(lng_str), float(lat_str)
+            if coords is not None:
+                lng, lat = coords
                 distance = distance_meters(self.center_point, (lng, lat))
                 distance_text = (
                     f"{distance / 1000:.1f} km"
@@ -475,17 +476,24 @@ class ResultPage:
         )
 
 
+def _parse_location_coords(place: Dict) -> Optional[Tuple[float, float]]:
+    """安全解析场所的 'lng,lat' 坐标字符串，格式非法时返回 None。"""
+    location_str = place.get("location")
+    if not isinstance(location_str, str) or "," not in location_str:
+        return None
+    parts = location_str.split(",")
+    if len(parts) != 2:
+        return None
+    try:
+        return float(parts[0].strip()), float(parts[1].strip())
+    except ValueError:
+        return None
+
+
 def _format_schema_payload(place: Dict, city_name: str) -> Dict:
     """构建LocalBusiness schema所需数据."""
-    lng = lat = None
-    location_str = place.get("location", "")
-    if location_str and "," in location_str:
-        lng_str, lat_str = location_str.split(",", 1)
-        try:
-            lng = float(lng_str)
-            lat = float(lat_str)
-        except ValueError:
-            lng = lat = None
+    coords = _parse_location_coords(place)
+    lng, lat = coords if coords is not None else (None, None)
 
     biz_ext = place.get("biz_ext", {}) or {}
     return {
@@ -945,12 +953,12 @@ def _generate_search_process(
             matched_reqs = place.get("_matched_requirements", [])
             confidence_map = place.get("_requirement_confidence", {})
 
-            # 评分详情
-            base = breakdown.get("base_score", 0)
-            dist = breakdown.get("distance_score", 0)
-            pop = breakdown.get("popularity_score", 0)
-            scene = breakdown.get("scenario_score", 0)
-            req = breakdown.get("requirement_score", 0)
+            # 评分详情（兼容历史 *_score 键与 ranking.py 输出的短键）
+            base = breakdown.get("base_score", breakdown.get("base", 0))
+            dist = breakdown.get("distance_score", breakdown.get("distance", 0))
+            pop = breakdown.get("popularity_score", breakdown.get("popularity", 0))
+            scene = breakdown.get("scenario_score", breakdown.get("scenario", 0))
+            req = breakdown.get("requirement_score", breakdown.get("requirement", 0))
 
             # 需求匹配标签
             req_badges = ""
