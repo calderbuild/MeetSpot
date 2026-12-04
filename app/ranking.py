@@ -133,6 +133,48 @@ BRAND_FEATURES: Dict[str, Dict[str, float]] = {
     "_便利店": {"24小时营业": 0.9},
 }
 
+# 需求规范化映射（将各种表达方式统一）
+_REQUIREMENT_ALIASES = {
+    "停车": ["停车", "车位", "停车场", "免费停车", "方便停车", "停车方便"],
+    "安静": ["安静", "环境好", "氛围", "静", "舒适", "环境安静"],
+    "商务": ["商务", "会议", "办公", "谈事", "工作"],
+    "交通": ["交通", "地铁", "公交", "方便", "交通便利"],
+    "包间": ["包间", "私密", "独立", "包厢", "有包间"],
+    "WiFi": ["wifi", "无线", "网络", "上网", "免费wifi"],
+    "可以久坐": ["久坐", "可以久坐", "坐着办公", "长时间"],
+    "适合儿童": ["儿童", "带娃", "亲子", "小孩", "适合儿童"],
+    "24小时营业": ["24小时", "通宵", "夜间", "凌晨"],
+}
+
+# POI标签匹配规则（Layer 1）
+_POI_MATCH_RULES = {
+    "停车": {
+        "check_fields": ["tag", "parking_type", "navi_poiid"],
+        "match_values": ["停车", "车位", "免费停车", "parking"],
+    },
+    "安静": {
+        "check_fields": ["tag"],
+        "match_values": ["安静", "环境", "氛围", "舒适", "优雅"],
+    },
+    "商务": {
+        "check_fields": ["tag", "type"],
+        "match_values": ["商务", "会议", "办公", "商务区"],
+    },
+    "交通": {
+        "check_fields": ["tag", "address"],
+        "match_values": ["地铁", "公交", "站", "枢纽"],
+    },
+    "包间": {
+        "check_fields": ["tag"],
+        "match_values": ["包间", "包厢", "私密", "独立房间"],
+    },
+    "WiFi": {
+        "check_fields": ["tag"],
+        "match_values": ["wifi", "无线", "免费WiFi", "网络"],
+    },
+}
+
+
 def _extract_price_number(cost: str) -> Optional[float]:
     """从价格文本提取数字，如 '¥30'、'人均50元'、'¥50-80'。"""
     match = re.search(r"\d+(?:\.\d+)?", cost or "")
@@ -258,8 +300,19 @@ def _calculate_scenario_match_score(
 
     return 0, ""
 
+def _parse_requirements(user_requirements: str) -> set[str]:
+    if not user_requirements:
+        return set()
+
+    text = user_requirements.lower()
+    return {
+        name for name, aliases in _REQUIREMENT_ALIASES.items()
+        if any(alias.lower() in text for alias in aliases)
+    }
+
+
 def _calculate_requirement_score(
-    place: Dict, user_requirements: str
+    place: Dict, user_reqs: set[str]
 ) -> Tuple[float, List[str], Dict[str, str]]:
     """计算需求匹配分 (满分10分) - 三层匹配算法
 
@@ -272,59 +325,6 @@ def _calculate_requirement_score(
         (score, matched_requirements, confidence_map):
         需求分、匹配的需求列表、置信度字典
     """
-    if not user_requirements:
-        return 0, [], {}
-
-    # 需求规范化映射（将各种表达方式统一）
-    requirement_aliases = {
-        "停车": ["停车", "车位", "停车场", "免费停车", "方便停车", "停车方便"],
-        "安静": ["安静", "环境好", "氛围", "静", "舒适", "环境安静"],
-        "商务": ["商务", "会议", "办公", "谈事", "工作"],
-        "交通": ["交通", "地铁", "公交", "方便", "交通便利"],
-        "包间": ["包间", "私密", "独立", "包厢", "有包间"],
-        "WiFi": ["wifi", "无线", "网络", "上网", "免费wifi"],
-        "可以久坐": ["久坐", "可以久坐", "坐着办公", "长时间"],
-        "适合儿童": ["儿童", "带娃", "亲子", "小孩", "适合儿童"],
-        "24小时营业": ["24小时", "通宵", "夜间", "凌晨"],
-    }
-
-    # POI标签匹配规则（Layer 1）
-    poi_match_rules = {
-        "停车": {
-            "check_fields": ["tag", "parking_type", "navi_poiid"],
-            "match_values": ["停车", "车位", "免费停车", "parking"],
-        },
-        "安静": {
-            "check_fields": ["tag"],
-            "match_values": ["安静", "环境", "氛围", "舒适", "优雅"],
-        },
-        "商务": {
-            "check_fields": ["tag", "type"],
-            "match_values": ["商务", "会议", "办公", "商务区"],
-        },
-        "交通": {
-            "check_fields": ["tag", "address"],
-            "match_values": ["地铁", "公交", "站", "枢纽"],
-        },
-        "包间": {
-            "check_fields": ["tag"],
-            "match_values": ["包间", "包厢", "私密", "独立房间"],
-        },
-        "WiFi": {
-            "check_fields": ["tag"],
-            "match_values": ["wifi", "无线", "免费WiFi", "网络"],
-        },
-    }
-
-    # 识别用户需求
-    user_reqs = set()
-    user_requirements_lower = user_requirements.lower()
-    for req_name, aliases in requirement_aliases.items():
-        for alias in aliases:
-            if alias.lower() in user_requirements_lower:
-                user_reqs.add(req_name)
-                break
-
     if not user_reqs:
         return 0, [], {}
 
@@ -338,9 +338,9 @@ def _calculate_requirement_score(
     for req_name in user_reqs:
         if req_name in matched:
             continue
-        if req_name not in poi_match_rules:
+        if req_name not in _POI_MATCH_RULES:
             continue
-        rule = poi_match_rules[req_name]
+        rule = _POI_MATCH_RULES[req_name]
         for field in rule["check_fields"]:
             field_value = str(place.get(field, "")).lower()
             if any(mv.lower() in field_value for mv in rule["match_values"]):
@@ -601,6 +601,7 @@ def rank_places(
         logger.warning("筛选后无符合条件的场所")
         return []
 
+    user_reqs = _parse_requirements(user_requirements)
     for place in places:
         # 1. 基础评分 (满分30分)
         base_score, raw_rating = _calculate_base_score(place)
@@ -626,7 +627,7 @@ def rank_places(
 
         # 5. 需求匹配分 (满分10分) - 三层匹配算法
         requirement_score, matched_reqs, confidence_map = (
-            _calculate_requirement_score(place, user_requirements)
+            _calculate_requirement_score(place, user_reqs)
         )
         place["_matched_requirements"] = matched_reqs
         place["_requirement_confidence"] = confidence_map  # 置信度映射
