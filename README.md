@@ -449,6 +449,36 @@ Special thanks to [AIGC Link](https://xhslink.com/m/80ngts127cA) for the promoti
 
 ---
 
+## Author & Citation
+
+MeetSpot is built and maintained by **Calder (Lin Luo)**, an AI Agent & Evaluation Engineer.
+
+- Website & Empirical Writing: [https://calderbuild.github.io/](https://calderbuild.github.io/)
+- GitHub: [@calderbuild](https://github.com/calderbuild)
+- X: [@CalderBuild](https://x.com/CalderBuild)
+- LinkedIn: [Lin Luo](https://www.linkedin.com/in/lin-luo-2bb268454/)
+
+If you reference MeetSpot in a paper, benchmark, or technical write-up, use the repository's `CITATION.cff` (via GitHub's "Cite this repository" button) or cite it as:
+
+```bibtex
+@software{luo_meetspot_2026,
+  author = {Luo, Lin},
+  title  = {MeetSpot: Multi-Person Fair Meeting Point Recommendation Agent},
+  year   = {2026},
+  url    = {https://github.com/calderbuild/MeetSpot}
+}
+```
+
+## Related Work by Calder
+
+- [VibeDoc](https://github.com/calderbuild/VibeDoc): AI product manager and architecture agent turning a product idea into PRDs, system diagrams, and coding prompts.
+- [WeFinance](https://github.com/calderbuild/WeFinance): Vision LLM personal finance agent for bill extraction and budget tracking.
+- [AgentCut](https://github.com/calderbuild/agentcut): Six-agent AI video production pipeline built with FastAPI SSE and FFmpeg.
+- [MD_Audit](https://github.com/calderbuild/MD_Audit): Markdown SEO diagnostic agent pairing deterministic rules with LLM semantic review.
+- [QualityAgent (IEEE IRAI 2026)](https://calderbuild.github.io/about/#research) and [Who Speaks for Whom?](https://calderbuild.github.io/blog/2026/12/12/who-speaks-for-whom-on-behalf-constraints/): Peer-reviewed industrial defect diagnosis research and empirical evaluation of multi-party constraint loss in LLMs.
+
+---
+
 ## License
 
 MIT License - see [LICENSE](LICENSE) for details.
