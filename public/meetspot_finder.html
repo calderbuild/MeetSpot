@@ -2981,9 +2981,9 @@
       // ========== AMap Loader (国内 / 默认) ==========
       function loadAMapAPI() {
         return new Promise((resolve, reject) => {
-          // Set security config
+          // Route AMap JS security verification through server-side /_AMapService proxy
           window._AMapSecurityConfig = {
-            securityJsCode: window.AMAP_SECURITY_JS_CODE || "",
+            serviceHost: window.location.origin + "/_AMapService",
           };
 
           // Load AMap Loader
@@ -2994,8 +2994,6 @@
             fetch("/api/config/amap")
               .then((r) => r.json())
               .then((config) => {
-                window._AMapSecurityConfig.securityJsCode =
-                  config.security_js_code || "";
                 AMapLoader.load({
                   key: config.api_key,
                   version: "2.0",

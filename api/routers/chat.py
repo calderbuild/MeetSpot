@@ -1,13 +1,26 @@
 """Bilingual customer chat and preset questions."""
 
+import logging
 import os
 import time
-from typing import List, Optional
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
+from api import quota
+from api.limiter import limiter
 from app.i18n import detect_language, t as _t
+
+logger = logging.getLogger(__name__)
+
+MAX_MESSAGE_LENGTH = 500
+MAX_HISTORY_TURNS = 6
+MAX_CHAT_TOKENS = 500
+ALLOWED_HISTORY_ROLES = frozenset({"user", "assistant"})
+AI_CHAT_DAILY_LIMIT = int(os.getenv("AI_CHAT_DAILY_LIMIT", "30"))
+_daily_chat_usage: Dict[Tuple[str, str], int] = {}
 
 try:
     from app.llm import apply_gemini_compat_params
@@ -19,9 +32,47 @@ router = APIRouter()
 
 
 class AIChatRequest(BaseModel):
-    message: str
+    message: str = Field(..., min_length=1, max_length=MAX_MESSAGE_LENGTH)
     conversation_history: Optional[List[dict]] = []
     lang: Optional[str] = ""
+
+
+def _sanitize_history(history: Optional[List[dict]]) -> List[dict[str, str]]:
+    """Strip non-user/assistant roles and bound history length & message sizes."""
+    if not history:
+        return []
+    sanitized: List[dict[str, str]] = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        raw_role = item.get("role")
+        raw_content = item.get("content")
+        if not isinstance(raw_role, str) or not isinstance(raw_content, str):
+            continue
+        role = raw_role.strip().lower()
+        if role not in ALLOWED_HISTORY_ROLES:
+            continue
+        content = raw_content.strip()[:MAX_MESSAGE_LENGTH]
+        if not content:
+            continue
+        sanitized.append({"role": role, "content": content})
+    return sanitized[-MAX_HISTORY_TURNS:]
+
+
+def _consume_chat_daily_quota(client_ip: str) -> bool:
+    """Enforce per-IP daily chat quota using an in-memory UTC-day counter."""
+    if AI_CHAT_DAILY_LIMIT <= 0:
+        return True
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    stale_keys = [key for key in _daily_chat_usage if key[0] != today]
+    for key in stale_keys:
+        _daily_chat_usage.pop(key, None)
+    bucket = (today, client_ip)
+    used = _daily_chat_usage.get(bucket, 0)
+    if used >= AI_CHAT_DAILY_LIMIT:
+        return False
+    _daily_chat_usage[bucket] = used + 1
+    return True
 
 
 # MeetSpot AI客服系统提示词
@@ -138,10 +189,23 @@ async def get_preset_questions(raw_request: Request):
 
 
 @router.post("/api/ai_chat")
-async def ai_chat(request: AIChatRequest, raw_request: Request = None):
+@limiter.limit("15/minute")
+async def ai_chat(request: Request, payload: AIChatRequest):
     """AI chat endpoint - bilingual."""
     start_time = time.time()
-    lang = request.lang or (detect_language(raw_request) if raw_request else "zh")
+    lang = payload.lang or detect_language(request)
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    if len(message) > MAX_MESSAGE_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Message exceeds maximum length ({MAX_MESSAGE_LENGTH} characters)",
+        )
+
+    client_ip = quota.client_ip(request)
+    if not _consume_chat_daily_quota(client_ip):
+        raise HTTPException(status_code=429, detail=_t("api.error.rate_limit", lang))
 
     try:
         if not llm_available:
@@ -187,12 +251,8 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
             MEETSPOT_SYSTEM_PROMPT_EN if lang == "en" else MEETSPOT_SYSTEM_PROMPT
         )
         messages = [{"role": "system", "content": system_prompt}]
-
-        if request.conversation_history:
-            recent_history = request.conversation_history[-10:]
-            messages.extend(recent_history)
-
-        messages.append({"role": "user", "content": request.message})
+        messages.extend(_sanitize_history(payload.conversation_history))
+        messages.append({"role": "user", "content": message})
 
         ai_response = None
         last_err = None
@@ -203,7 +263,7 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
                     {
                         "model": p_model,
                         "messages": messages,
-                        "max_tokens": 500,
+                        "max_tokens": min(MAX_CHAT_TOKENS, 512),
                         "temperature": 0.7,
                     },
                     p_base,
@@ -243,12 +303,13 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
             "mode": "llm",
         }
 
-    except Exception as e:
-        print(f"[AI Chat] error: {str(e)}")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("[AI Chat] unexpected error")
         return {
             "success": False,
             "response": _t("api.chat.error", lang),
-            "error": str(e),
             "processing_time": time.time() - start_time,
             "mode": "error",
         }

@@ -4,6 +4,7 @@
 API 文档: https://302ai.apifox.cn/376945253e0
 """
 
+import logging
 import os
 
 import httpx
@@ -21,6 +22,7 @@ from app.models.payment import (
 )
 from app.payment.signature import SignatureValidator
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/payment", tags=["payment"])
 
 # 环境变量
@@ -98,8 +100,9 @@ async def create_order(
             resp = await client.post(PAY302_API_URL, json=pay_params)
             resp.raise_for_status()
             resp_json = resp.json()
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"支付网关错误: {e}")
+    except httpx.HTTPError:
+        logger.exception("Payment gateway HTTP error")
+        raise HTTPException(status_code=502, detail="支付网关请求失败")
 
     if resp_json.get("code") != 0:
         raise HTTPException(status_code=502, detail=resp_json.get("msg", "302 API 错误"))

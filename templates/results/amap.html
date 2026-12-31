@@ -1,7 +1,7 @@
 
     <script type="text/javascript">
         var markersData = {{ markers|tojson }};
-        window._AMapSecurityConfig = { securityJsCode: {{ amap.security_js_code|js_string }} };
+        window._AMapSecurityConfig = { serviceHost: window.location.origin + "/_AMapService" };
         window.onload = function() {
             var script = document.createElement('script');
             script.type = 'text/javascript';

@@ -1,11 +1,14 @@
 import sys
 import os
+import re
 import time
 import asyncio
 import gc
-from datetime import date
 from html import escape
+from pathlib import Path
 from typing import List
+
+import httpx
 
 # 并发控制：防止OOM，保证每个请求都能完成
 MAX_CONCURRENT_REQUESTS = 3  # 最大同时处理请求数
@@ -22,7 +25,7 @@ load_dotenv()
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from slowapi.errors import RateLimitExceeded
@@ -30,9 +33,10 @@ from slowapi.middleware import SlowAPIMiddleware
 
 # WhiteNoise将通过StaticFiles中间件集成，不需要ASGI↔WSGI转换
 from api import quota
+from api.limiter import limiter
 from api.recommendations import LocationRequest, MeetSpotRequest, assess_request_complexity
 from api.routers import auth, chat, payment, seo_pages
-from app.map_config import amap_browser_config
+from app.map_config import amap_browser_config, amap_security_js_code
 from app.payment import revenuecat
 from app.i18n import detect_language, t as _t
 
@@ -134,8 +138,9 @@ if not config_available and os.getenv("AMAP_API_KEY"):
                         html_url=f"/{html_path}",
                     )
 
-                except Exception as e:
-                    return SimpleNamespace(output=f"推荐失败: {str(e)}", html_url=None)
+                except Exception:
+                    logger.exception("MinimalCafeRecommender failed")
+                    return SimpleNamespace(output="推荐失败，请稍后重试", html_url=None)
 
             async def _generate_recommendations(
                 self, locations, keywords, user_requirements
@@ -205,19 +210,20 @@ AMAP_API_KEY = os.getenv("AMAP_API_KEY", "")
 # Google Maps 国际场景（/en/ 路径下使用）
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 
-# Qloo hackathon 评审期（到 2026-11-16）：评委必须能免费、不限次试用口味功能，
-# 所以带口味的请求不计免费次数；过了日期自动恢复，不用记得回来删
-QLOO_JUDGING_ENDS = date(2026, 11, 17)
+DEFAULT_CORS_ORIGINS: List[str] = [
+    "https://meetspot-irq2.onrender.com",
+    "https://calderbuilder.com",
+    "https://calderbuild.github.io",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]
 
 
-def _judging_exempt(request) -> bool:
-    has_tastes = any((t or "").strip() for t in (request.tastes or []))
-    return has_tastes and date.today() < QLOO_JUDGING_ENDS
-
-
-def _parse_cors_origins(raw_value: str) -> List[str]:
+def _parse_cors_origins(raw_value: str | None) -> List[str]:
+    if not raw_value or not raw_value.strip():
+        return list(DEFAULT_CORS_ORIGINS)
     origins = [origin.strip() for origin in raw_value.split(",") if origin.strip()]
-    return origins or ["*"]
+    return origins or list(DEFAULT_CORS_ORIGINS)
 
 
 def _quota_exceeded_response(
@@ -233,9 +239,15 @@ def _quota_exceeded_response(
     }
 
 
-# 创建 FastAPI 应用
+# 创建 FastAPI 应用（默认关闭公开 OpenAPI 文档端点，仅 ENABLE_API_DOCS=true 开启）
+ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "false").strip().lower() == "true"
 app = FastAPI(
-    title="MeetSpot", description="MeetSpot会面点推荐服务 - 完整功能版", version="1.0.0"
+    title="MeetSpot",
+    description="MeetSpot会面点推荐服务 - 完整功能版",
+    version="1.0.0",
+    docs_url="/docs" if ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
 )
 
 
@@ -250,8 +262,8 @@ async def startup_database():
         raise
 
 
-# 配置CORS（生产环境禁止 "*" + credentials 组合）
-cors_origins = _parse_cors_origins(os.getenv("CORS_ALLOW_ORIGINS", "*"))
+# 配置CORS（默认仅允许白名单源，禁止 "*" + credentials 组合）
+cors_origins = _parse_cors_origins(os.getenv("CORS_ALLOW_ORIGINS"))
 cors_allow_all = "*" in cors_origins
 app.add_middleware(
     CORSMiddleware,
@@ -260,6 +272,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """Attach baseline HTTP security headers to every response."""
+    response = await call_next(request)
+    response.headers["Strict-Transport-Security"] = (
+        "max-age=31536000; includeSubDomains"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=(self)"
+    )
+    return response
 
 
 # 缓存中间件 - 为静态资源添加 Cache-Control 头
@@ -310,7 +338,7 @@ async def _rate_limit_handler(request: Request, exc: RateLimitExceeded):
     )
 
 
-app.state.limiter = seo_pages.limiter
+app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
 
 _NOT_FOUND_HTML = """<!doctype html>
@@ -358,24 +386,14 @@ async def head_method_support(request: Request, call_next):
     return await call_next(request)
 
 
-# 挂载静态文件（如果目录存在）
+# 挂载静态文件（移除宽泛的 /workspace 与 /docs-static 目录暴露）
 try:
-    # 创建必要的目录结构
-    workspace_dir = "workspace"
-    js_src_dir = os.path.join(workspace_dir, "js_src")
+    js_src_dir = os.path.join("workspace", "js_src")
     os.makedirs(js_src_dir, exist_ok=True)
-
-    if os.path.exists(workspace_dir):
-        app.mount("/workspace", StaticFiles(directory=workspace_dir), name="workspace")
-        logger.info("mounted_static_workspace")
 
     if os.path.exists("public"):
         app.mount("/public", StaticFiles(directory="public"), name="public")
         logger.info("mounted_static_public")
-
-    if os.path.exists("docs"):
-        app.mount("/docs-static", StaticFiles(directory="docs"), name="docs-static")
-        logger.info("mounted_static_docs")
 
     if os.path.exists("static"):
         app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -386,6 +404,20 @@ try:
         logger.info("mounted_static_locales")
 except Exception as e:
     logger.warning(f"静态文件挂载失败: {e}")
+
+_RESULT_FILENAME_RE = re.compile(r"^place_recommendation_\d{14}_[0-9a-f]{8}\.html$")
+
+
+@app.get("/workspace/js_src/{filename}", include_in_schema=False)
+async def serve_generated_result_page(filename: str):
+    """仅允许访问生成的推荐结果页，阻断目录穿越与任意 workspace 文件读取。"""
+    if not _RESULT_FILENAME_RE.fullmatch(filename):
+        raise HTTPException(status_code=404, detail="Not Found")
+    base_dir = Path("workspace/js_src").resolve()
+    target = (base_dir / filename).resolve()
+    if target.parent != base_dir or not target.is_file():
+        raise HTTPException(status_code=404, detail="Not Found")
+    return FileResponse(target, media_type="text/html; charset=utf-8")
 
 app.include_router(auth.router)
 app.include_router(payment.router)
@@ -509,30 +541,15 @@ async def get_config():
 # ==================== 会面点推荐接口 ====================
 
 
-@app.post("/api/find_meetspot")
-async def find_meetspot(request: MeetSpotRequest, raw_request: Request = None):
-    """统一的会面地点推荐入口 - 智能路由
-
-    根据请求复杂度自动选择最优模式：
-    - 简单请求: 规则+LLM模式 (快速，0.3-0.8秒)
-    - 复杂请求: Agent模式 (深度分析，3-8秒)
-    """
-    start_time = time.time()
+async def _check_quota_before_request(
+    raw_request: Request | None, start_time: float, lang: str
+) -> tuple[bool, str | None, dict | None]:
+    """Check daily free quota before executing a recommendation route."""
     client_ip = quota.client_ip(raw_request) if raw_request else None
-    lang = (
-        request.language
-        if request.language in ("zh", "en")
-        else (detect_language(raw_request) if raw_request else "zh")
-    )
-
-    # macOS app: a RevenueCat `meetspot_pro` entitlement (checked server side) lifts the quota
     rc_user = raw_request.headers.get("x-rc-app-user-id") if raw_request else None
     is_pro = bool(rc_user) and await revenuecat.has_pro(rc_user)
-    quota_applies = (
-        client_ip and quota.FREE_DAILY_LIMIT > 0 and not is_pro and not _judging_exempt(request)
-    )
+    quota_applies = bool(client_ip and quota.FREE_DAILY_LIMIT > 0 and not is_pro)
 
-    # 免费次数限制检查
     if quota_applies:
         try:
             from app.db.database import AsyncSessionLocal
@@ -541,21 +558,24 @@ async def find_meetspot(request: MeetSpotRequest, raw_request: Request = None):
             async with AsyncSessionLocal() as db:
                 used_today = await payment_crud.get_free_usage_today(db, client_ip)
                 if used_today >= quota.FREE_DAILY_LIMIT:
-                    return _quota_exceeded_response(used_today, start_time, lang)
+                    return quota_applies, client_ip, _quota_exceeded_response(
+                        used_today, start_time, lang
+                    )
         except Exception as e:
             # 免费次数检查失败不阻塞主流程
             logger.warning(f"免费次数检查异常（不影响请求）: {e}")
+    return quota_applies, client_ip, None
 
-    # 并发控制：排队处理，保证每个请求都能完成
-    async with _request_semaphore:
-        result = await _process_meetspot_request(request, start_time, lang)
 
-    # 请求成功后记录免费使用
-    if (
-        quota_applies
-        and isinstance(result, dict)
-        and result.get("success")
-    ):
+async def _consume_quota_after_success(
+    quota_applies: bool,
+    client_ip: str | None,
+    result: dict,
+    start_time: float,
+    lang: str,
+) -> dict:
+    """Record daily free usage atomically after a successful recommendation."""
+    if quota_applies and client_ip and isinstance(result, dict) and result.get("success"):
         try:
             from app.db.database import AsyncSessionLocal
             from app.db import payment_crud
@@ -571,8 +591,45 @@ async def find_meetspot(request: MeetSpotRequest, raw_request: Request = None):
                     return _quota_exceeded_response(used_today, start_time, lang)
         except Exception as e:
             logger.warning(f"记录免费使用异常: {e}")
-
     return result
+
+
+async def _find_meetspot_core(
+    payload: MeetSpotRequest, raw_request: Request | None = None
+):
+    """Core admission + execution pipeline shared by /api/find_meetspot, /recommend, and fallback."""
+    start_time = time.time()
+    lang = (
+        payload.language
+        if payload.language in ("zh", "en")
+        else (detect_language(raw_request) if raw_request else "zh")
+    )
+
+    quota_applies, client_ip, blocked = await _check_quota_before_request(
+        raw_request, start_time, lang
+    )
+    if blocked is not None:
+        return blocked
+
+    # 并发控制：排队处理，保证每个请求都能完成
+    async with _request_semaphore:
+        result = await _process_meetspot_request(payload, start_time, lang)
+
+    return await _consume_quota_after_success(
+        quota_applies, client_ip, result, start_time, lang
+    )
+
+
+@app.post("/api/find_meetspot")
+@limiter.limit("20/minute")
+async def find_meetspot(request: Request, payload: MeetSpotRequest):
+    """统一的会面地点推荐入口 - 智能路由
+
+    根据请求复杂度自动选择最优模式：
+    - 简单请求: 规则+LLM模式 (快速，0.3-0.8秒)
+    - 复杂请求: Agent模式 (深度分析，3-8秒)
+    """
+    return await _find_meetspot_core(payload, request)
 
 
 async def _process_meetspot_request(
@@ -728,34 +785,26 @@ async def _process_meetspot_request(
                 status_code=500, detail=_t("api.error.config_error", lang)
             )
 
-    except Exception as e:
-        print(f"💥 异常发生: {str(e)}")
-        print(f"异常类型: {type(e)}")
-        import traceback
-
-        traceback.print_exc()
-
+    except Exception:
+        logger.exception("Recommendation processing failed")
         processing_time = time.time() - start_time
 
         # 主动释放内存
         gc.collect()
 
-        # 返回错误响应，但保持前端期望的格式
-        error_response = {
+        # 返回脱敏错误响应，避免向客户端泄露内部异常明细
+        return {
             "success": False,
-            "error": str(e),
             "processing_time": processing_time,
-            "message": f"Recommendation failed: {str(e)}"
+            "message": "Recommendation failed. Please try again later."
             if lang == "en"
-            else f"推荐失败: {str(e)}",
+            else "推荐生成失败，请稍后重试",
         }
-
-        print(f"📤 返回错误响应: {error_response['message']}")
-        return error_response
 
 
 @app.post("/api/find_meetspot_agent")
-async def find_meetspot_agent(request: MeetSpotRequest):
+@limiter.limit("10/minute")
+async def find_meetspot_agent(request: Request, payload: MeetSpotRequest):
     """Agent 模式的会面地点推荐功能
 
     使用 AI Agent 进行智能推荐，支持：
@@ -764,39 +813,43 @@ async def find_meetspot_agent(request: MeetSpotRequest):
     - 生成个性化推荐理由
     """
     start_time = time.time()
+    has_tastes = any((t or "").strip() for t in (payload.tastes or []))
+    lang = (
+        payload.language
+        if payload.language in ("zh", "en")
+        else ("en" if has_tastes else detect_language(request))
+    )
+
+    # 检查 Agent 是否可用（回退时传递原始 request 以执行统一配额与并发控制）
+    if not agent_available:
+        logger.info("Agent module unavailable, falling back to rule mode")
+        return await _find_meetspot_core(payload, request)
+
+    quota_applies, client_ip, blocked = await _check_quota_before_request(
+        request, start_time, lang
+    )
+    if blocked is not None:
+        return blocked
 
     try:
-        print(f"🤖 [Agent] 收到请求: {request.model_dump()}")
-
-        # 检查 Agent 是否可用
-        if not agent_available:
-            print("⚠️ Agent 模块不可用，回退到规则模式")
-            return await find_meetspot(request)
-
         # 检查配置
         if not config or not config.amap or not config.amap.api_key:
-            print("❌ API 密钥未配置")
-            raise HTTPException(status_code=500, detail="高德地图API密钥未配置")
+            raise HTTPException(
+                status_code=500, detail=_t("api.error.amap_not_configured", lang)
+            )
 
-        print("🔧 [Agent] 初始化 MeetSpotAgent...")
-        # 口味排序只在英文 / Google 路径可用，没指定语言但带了口味时按英文处理
-        has_tastes = any((t or "").strip() for t in (request.tastes or []))
-        lang = request.language if request.language in ("zh", "en") else ("en" if has_tastes else "zh")
         agent = create_meetspot_agent(lang)
 
-        print("🚀 [Agent] 开始执行推荐任务...")
-        result = await agent.recommend(
-            locations=request.locations,
-            keywords=request.keywords or "咖啡馆",
-            requirements=request.user_requirements or "",
-            tastes=request.tastes,
-            language=lang,
-        )
+        async with _request_semaphore:
+            result = await agent.recommend(
+                locations=payload.locations,
+                keywords=payload.keywords or "咖啡馆",
+                requirements=payload.user_requirements or "",
+                tastes=payload.tastes,
+                language=lang,
+            )
 
         processing_time = time.time() - start_time
-        print(f"⏱️  [Agent] 推荐完成，耗时: {processing_time:.2f}秒")
-
-        # 构建响应
         response_data = {
             "success": result.get("success", False),
             "mode": "agent",
@@ -807,59 +860,112 @@ async def find_meetspot_agent(request: MeetSpotRequest):
             "taste_ranking": result.get("taste_ranking"),
             "tool_trace": result.get("tool_trace", []),
             "steps_executed": result.get("steps_executed", 0),
-            "locations_count": len(request.locations),
+            "locations_count": len(payload.locations),
             "processing_time": processing_time,
             "message": "Agent 推荐生成成功" if result.get("success") else "推荐失败",
         }
 
-        print(f"📤 [Agent] 返回响应: success={response_data['success']}")
-        return response_data
+        return await _consume_quota_after_success(
+            quota_applies, client_ip, response_data, start_time, lang
+        )
 
-    except Exception as e:
-        print(f"💥 [Agent] 异常发生: {str(e)}")
-        import traceback
-
-        traceback.print_exc()
-
+    except Exception:
+        logger.exception("[Agent] recommendation failed, attempting rule fallback")
         processing_time = time.time() - start_time
 
-        # 尝试回退到规则模式
-        print("⚠️ [Agent] 尝试回退到规则模式...")
         try:
-            fallback_result = await find_meetspot(request)
-            fallback_result["mode"] = "rule_fallback"
-            fallback_result["agent_error"] = str(e)
+            fallback_result = await _find_meetspot_core(payload, request)
+            if isinstance(fallback_result, dict) and fallback_result.get("success"):
+                fallback_result["mode"] = "rule_fallback"
             return fallback_result
         except Exception:
+            logger.exception("[Agent] rule fallback also failed")
             return {
                 "success": False,
                 "mode": "agent",
-                "error": str(e),
                 "processing_time": processing_time,
-                "message": f"Agent 推荐失败: {str(e)}",
+                "message": "Recommendation failed. Please try again later."
+                if lang == "en"
+                else "Agent 推荐失败，请稍后重试",
             }
 
 
 @app.post("/recommend")
-async def get_recommendations(request: LocationRequest):
+@limiter.limit("20/minute")
+async def get_recommendations(request: Request, payload: LocationRequest):
     """兼容性API端点 - 统一响应格式"""
     # 转换请求格式
     meetspot_request = MeetSpotRequest(
-        locations=request.locations,
-        keywords=request.venue_types[0] if request.venue_types else "咖啡馆",
-        user_requirements=request.user_requirements,
+        locations=payload.locations,
+        keywords=payload.venue_types[0] if payload.venue_types else "咖啡馆",
+        user_requirements=payload.user_requirements,
     )
 
-    # 直接调用主端点并返回相同格式
-    return await find_meetspot(meetspot_request)
+    # 传递原始 request，确保配额与并发限制无法被绕过
+    return await _find_meetspot_core(meetspot_request, request)
+
+
+_AMAP_PROXY_ALLOWLIST: dict[str, str] = {
+    "v4/map/styles": "https://webapi.amap.com/v4/map/styles",
+    "v3/assistant/inputtips": "https://restapi.amap.com/v3/assistant/inputtips",
+    "v3/place/text": "https://restapi.amap.com/v3/place/text",
+    "v3/place/around": "https://restapi.amap.com/v3/place/around",
+    "v3/place/detail": "https://restapi.amap.com/v3/place/detail",
+    "v3/geocode/geo": "https://restapi.amap.com/v3/geocode/geo",
+    "v3/geocode/regeo": "https://restapi.amap.com/v3/geocode/regeo",
+    "v3/config/district": "https://restapi.amap.com/v3/config/district",
+    "v3/ip": "https://restapi.amap.com/v3/ip",
+}
+
+
+def _resolve_amap_proxy_target(raw_path: str) -> str:
+    """严格白名单校验高德代理路径，阻断路径穿越与任意主机 SSRF。"""
+    if not raw_path or any(
+        ch in raw_path for ch in ("\\", "%", "@", "\r", "\n", "\x00")
+    ):
+        raise HTTPException(status_code=403, detail="Disallowed AMap proxy path")
+    if ".." in raw_path or "//" in raw_path:
+        raise HTTPException(status_code=403, detail="Disallowed AMap proxy path")
+    normalized = raw_path.lstrip("/")
+    target = _AMAP_PROXY_ALLOWLIST.get(normalized)
+    if not target:
+        raise HTTPException(status_code=403, detail="Disallowed AMap proxy path")
+    return target
+
+
+@app.get("/_AMapService/{path:path}", include_in_schema=False)
+@limiter.limit("60/minute")
+async def amap_service_proxy(request: Request, path: str):
+    """高德安全密钥服务端代理：仅转发白名单 REST 路径并在服务端附加 jscode。"""
+    target_url = _resolve_amap_proxy_target(path)
+    jscode = amap_security_js_code(getattr(config, "amap", None))
+    params = [
+        (k, v)
+        for k, v in request.query_params.multi_items()
+        if k.lower() != "jscode"
+    ]
+    if jscode:
+        params.append(("jscode", jscode))
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            upstream = await client.get(target_url, params=params)
+    except httpx.HTTPError:
+        logger.exception("AMap proxy upstream request failed")
+        raise HTTPException(status_code=502, detail="Upstream map service error")
+    if 300 <= upstream.status_code < 400:
+        raise HTTPException(status_code=502, detail="Upstream redirect blocked")
+    raw_content_type = upstream.headers.get("content-type", "application/json")
+    media_type = raw_content_type.split(";")[0].strip() or "application/json"
+    return Response(
+        content=upstream.content,
+        status_code=upstream.status_code,
+        media_type=media_type,
+    )
 
 
 @app.get("/api/config/amap")
 async def get_amap_config():
-    """返回 AMap 配置（用于前端地图和 Autocomplete）
-
-    Note: 前端需要 JS API key，与后端 geocoding 使用的 Web服务 key 不同
-    """
+    """返回 AMap 前端公开配置（仅返回 JS API key，不暴露 security_js_code）。"""
     return amap_browser_config(getattr(config, "amap", None))
 
 

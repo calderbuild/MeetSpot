@@ -13,7 +13,8 @@ def test_amap_config_does_not_leak_web_key(monkeypatch):
 
     assert result["api_key"] == ""
     assert "web-secret" not in result.values()
-    assert result["security_js_code"] == "sec-code"
+    assert "security_js_code" not in result
+    assert "sec-code" not in result.values()
 
 
 def test_amap_config_returns_js_key_when_configured(monkeypatch):
