@@ -307,33 +307,10 @@ ruff check . && flake8 . --select=E9,F63,F7,F82
 
 ## 联系方式
 
-<table>
-<tr>
-<td>
-
-**邮箱：** johnrobertdestiny@gmail.com
-
-**GitHub：** [Issues](https://github.com/calderbuild/MeetSpot/issues)
-
-**博客：** [calderbuild.github.io](https://calderbuild.github.io/)
-
-</td>
-<td align="center">
-
-<img src="public/docs/vx_chat.png" alt="微信" width="150"/>
-
-**个人微信**
-
-</td>
-<td align="center">
-
-<img src="public/docs/vx_group.png" alt="微信交流群" width="150"/>
-
-**微信交流群**
-
-</td>
-</tr>
-</table>
+- **邮箱：** johnrobertdestiny@gmail.com
+- **GitHub：** [Issues](https://github.com/calderbuild/MeetSpot/issues)
+- **安全反馈：** 见 [SECURITY.md](SECURITY.md)
+- **主页：** [calderbuilder.com](https://calderbuilder.com/)
 
 ---
 

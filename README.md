@@ -405,33 +405,10 @@ Contributions are welcome:
 
 ## Contact
 
-<table>
-<tr>
-<td>
-
-**Email:** johnrobertdestiny@gmail.com
-
-**GitHub:** [Issues](https://github.com/calderbuild/MeetSpot/issues)
-
-**Blog:** [calderbuild.github.io](https://calderbuild.github.io/)
-
-</td>
-<td align="center">
-
-<img src="public/docs/vx_chat.png" alt="WeChat" width="150"/>
-
-**Personal WeChat**
-
-</td>
-<td align="center">
-
-<img src="public/docs/vx_group.png" alt="WeChat Group" width="150"/>
-
-**WeChat Group**
-
-</td>
-</tr>
-</table>
+- **Email:** johnrobertdestiny@gmail.com
+- **GitHub:** [Issues](https://github.com/calderbuild/MeetSpot/issues)
+- **Security:** See [SECURITY.md](SECURITY.md)
+- **Website:** [calderbuilder.com](https://calderbuilder.com/)
 
 ---
 

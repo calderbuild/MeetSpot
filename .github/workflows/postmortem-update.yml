@@ -46,23 +46,31 @@ jobs:
 
       - name: Determine commit to process
         id: commit
+        env:
+          INPUT_COMMIT: ${{ github.event.inputs.commit }}
+          DEFAULT_SHA: ${{ github.sha }}
         run: |
-          if [ -n "${{ github.event.inputs.commit }}" ]; then
-            echo "sha=${{ github.event.inputs.commit }}" >> $GITHUB_OUTPUT
+          if [ -n "$INPUT_COMMIT" ]; then
+            TARGET_SHA="$INPUT_COMMIT"
           else
-            echo "sha=${{ github.sha }}" >> $GITHUB_OUTPUT
+            TARGET_SHA="$DEFAULT_SHA"
           fi
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "Invalid commit SHA format" >&2
+            exit 1
+          fi
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Generate postmortem
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_BASE: ${{ secrets.LLM_API_BASE }}
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          TARGET_COMMIT: ${{ steps.commit.outputs.sha }}
+          INPUT_FORCE: ${{ github.event.inputs.force }}
         run: |
-          COMMIT="${{ steps.commit.outputs.sha }}"
           FORCE_FLAG=""
-
-          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+          if [ "$INPUT_FORCE" = "true" ]; then
             FORCE_FLAG="--force"
           fi
 
@@ -76,7 +84,7 @@ jobs:
 
           # Run generation
           python tools/postmortem_generate.py \
-            --commit "$COMMIT" \
+            --commit "$TARGET_COMMIT" \
             --output postmortem/ \
             $FORCE_FLAG \
             $NO_LLM || echo "Generation skipped or failed"
@@ -85,17 +93,19 @@ jobs:
         id: changes
         run: |
           if [ -n "$(git status --porcelain postmortem/)" ]; then
-            echo "has_changes=true" >> $GITHUB_OUTPUT
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
           else
-            echo "has_changes=false" >> $GITHUB_OUTPUT
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Commit postmortem updates
         if: steps.changes.outputs.has_changes == 'true'
+        env:
+          TARGET_COMMIT: ${{ steps.commit.outputs.sha }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git add postmortem/
-          git commit -m "docs(postmortem): auto-generated from ${{ steps.commit.outputs.sha }}"
+          git commit -m "docs(postmortem): auto-generated from $TARGET_COMMIT"
           git push

@@ -919,13 +919,6 @@
         <div class="footer-community">
           <h3>{{ t['footer.community'] }}</h3>
           <div class="social-links">
-            <button
-              class="social-btn wechat-btn"
-              onclick="showWeChatGroupModal()"
-            >
-              <i class="bx bxl-wechat"></i>
-              <span>{{ t['footer.wechat'] }}</span>
-            </button>
             <a
               href="https://github.com/calderbuild/MeetSpot"
               class="social-btn github-btn"
@@ -934,6 +927,15 @@
             >
               <i class="bx bxl-github"></i>
               <span>{{ t['footer.github_repo'] }}</span>
+            </a>
+            <a
+              href="https://github.com/calderbuild/MeetSpot/issues"
+              class="social-btn blog-btn"
+              target="_blank"
+              rel="noopener"
+            >
+              <i class="bx bx-message-square-dots"></i>
+              <span>Issues</span>
             </a>
             <a
               href="https://calderbuild.github.io/"
@@ -979,33 +981,6 @@
       </div>
     </footer>
 
-    <!-- 个人微信 Modal -->
-    <div
-      id="wechat-modal"
-      class="modal"
-      onclick="closeModal(event, 'wechat-modal')"
-    >
-      <div class="modal-content" onclick="event.stopPropagation()">
-        <button
-          class="modal-close"
-          onclick="closeModal(event, 'wechat-modal')"
-          aria-label="{{ t['modal.close'] }}"
-        >
-          &times;
-        </button>
-        <h3>{{ t['modal.wechat_title'] }}</h3>
-        <p>{{ t['modal.wechat_desc'] }}</p>
-        <div class="qr-container">
-          <img
-            src="/public/docs/vx_chat.png"
-            alt="{{ t['modal.wechat_qr_alt'] }}"
-            title="{{ t['modal.wechat_qr_title'] }}"
-            loading="lazy"
-          />
-        </div>
-      </div>
-    </div>
-
     <!-- 打赏 Modal -->
     <div
       id="support-modal"
@@ -1045,11 +1020,6 @@
 
     <script>
       // Modal控制函数
-      function showWeChatGroupModal() {
-        document.getElementById("wechat-modal").classList.add("active");
-        document.body.style.overflow = "hidden";
-      }
-
       function showSupportModal() {
         document.getElementById("support-modal").classList.add("active");
         document.body.style.overflow = "hidden";

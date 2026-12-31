@@ -134,23 +134,10 @@ def test_english_text_reply_ends_the_agent_loop(monkeypatch):
     assert asyncio.run(agent.think()) is False
 
 
-def test_taste_requests_skip_the_free_limit_during_judging(monkeypatch):
+def test_judging_exempt_bypass_removed():
     import api.index as index
-    from datetime import date
 
-    taste = MeetSpotRequest(locations=["a", "b"], tastes=["Barbie", ""])
-    plain = MeetSpotRequest(locations=["a", "b"])
-    class JudgingDate(date):
-        current = date(2026, 11, 16)
-
-        @classmethod
-        def today(cls):
-            return cls.current
-
-    monkeypatch.setattr(index, "date", JudgingDate)
-    assert index._judging_exempt(taste) and not index._judging_exempt(plain)
-    JudgingDate.current = date(2026, 11, 17)
-    assert not index._judging_exempt(taste)
+    assert not hasattr(index, "_judging_exempt")
 
 
 def test_agent_card_payload_cannot_close_its_script_tag():
