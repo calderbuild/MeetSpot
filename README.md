@@ -165,7 +165,7 @@ The LLM analyzes semantic fit between venues and requirements, then blends with 
 
 | Step | Function | Details |
 |------|----------|---------|
-| **Geocode** | Address → Coordinates | 60+ smart mappings (universities, landmarks) |
+| **Geocode** | Address → Coordinates | Built-in mappings for common Chinese university abbreviations |
 | **Center Calc** | Fair point calculation | Spherical geometry for accuracy |
 | **POI Search** | Venue discovery | Concurrent async search, auto-fallback |
 | **Ranking** | Multi-factor scoring | Base(30) + Popularity(20) + Distance(25) + Scenario(15) + Requirements(10) |
