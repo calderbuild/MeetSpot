@@ -54,8 +54,13 @@ class SignatureValidator:
         timestamp_tolerance: Optional[int] = None,
     ) -> bool:
         """验证签名是否合法。使用常量时间比较防止时序攻击。"""
-        if timestamp_tolerance is not None and "timestamp" in params:
-            if not _check_timestamp(params["timestamp"], timestamp_tolerance):
+        if not isinstance(signature, str) or not signature or not signature.isascii():
+            return False
+
+        if timestamp_tolerance is not None:
+            if "timestamp" not in params or not _check_timestamp(
+                params["timestamp"], timestamp_tolerance
+            ):
                 return False
 
         expected = self.generate_signature(params)
@@ -109,6 +114,8 @@ def _build_sign_string(params: dict[str, Any]) -> str:
 
 def _check_timestamp(timestamp: Any, tolerance: int) -> bool:
     """检查时间戳是否在容差范围内。"""
+    if isinstance(timestamp, bool):
+        return False
     try:
         ts = int(timestamp)
     except (ValueError, TypeError):

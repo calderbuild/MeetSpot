@@ -33,7 +33,7 @@ def test_publish_retains_previous_pages_only_after_success(tmp_path, monkeypatch
 
     monkeypatch.setattr(ResultPage, "render", render)
     published = asyncio.run(ResultPage([], [], (0, 0), "", "").write())
-    assert re.fullmatch(r"workspace/js_src/place_recommendation_\d{14}_[0-9a-f]{8}\.html", published)
+    assert re.fullmatch(r"workspace/js_src/place_recommendation_\d{14}_[0-9a-f]{32}\.html", published)
     assert Path(published).read_text(encoding="utf-8") == "已渲染"
     assert {p.name for p in directory.iterdir()} == {
         other.name, Path(published).name,

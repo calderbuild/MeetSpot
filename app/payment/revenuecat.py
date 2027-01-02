@@ -5,6 +5,7 @@ id holds the `meetspot_pro` entitlement. The client only sends its id; it never 
 claim it paid.
 """
 
+import hashlib
 import os
 import time
 from datetime import datetime, timezone
@@ -22,6 +23,10 @@ CACHE_MAX = 500
 # Only positive answers are cached: a cached "no" would block the retry that
 # runs right after a purchase.
 _cache: dict[str, float] = {}
+
+
+def _user_log_id(app_user_id: str) -> str:
+    return hashlib.sha256(app_user_id.encode("utf-8")).hexdigest()[:12]
 
 
 def _parse(ts: str | None) -> datetime | None:
@@ -62,7 +67,7 @@ async def has_pro(app_user_id: str) -> bool:
         return False
 
     active = bool(entitlement) and _is_active(entitlement)
-    logger.info(f"revenuecat_entitlement user={app_user_id} pro={active}")
+    logger.info(f"revenuecat_entitlement user={_user_log_id(app_user_id)} pro={active}")
     if active:
         if len(_cache) >= CACHE_MAX:
             _cache.clear()  # ponytail: crude bound, fine for a demo-scale user count
