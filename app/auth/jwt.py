@@ -1,7 +1,7 @@
 """JWT 工具函数与统一用户依赖。"""
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, status
@@ -13,25 +13,37 @@ from app.db.crud import get_user_by_id
 from app.db.database import get_db
 
 
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "meetspot-dev-secret")
+MIN_SECRET_KEY_BYTES = 32
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "7"))
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def _get_secret_key() -> str:
+    """读取并校验 JWT 密钥，未配置或过短时 fail closed。"""
+    secret = os.getenv("JWT_SECRET_KEY", "")
+    if not secret or len(secret.encode("utf-8")) < MIN_SECRET_KEY_BYTES:
+        raise RuntimeError(
+            f"JWT_SECRET_KEY must be set to at least {MIN_SECRET_KEY_BYTES} bytes"
+        )
+    return secret
+
+
 def create_access_token(data: dict) -> str:
     """生成带过期时间的JWT。"""
+    secret_key = _get_secret_key()
     to_encode = data.copy()
-    expire = datetime.utcnow() + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
+    expire = datetime.now(timezone.utc) + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
     to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(to_encode, secret_key, algorithm=ALGORITHM)
 
 
 def decode_token(token: str) -> Optional[dict]:
     """解码并验证JWT。"""
+    secret_key = _get_secret_key()
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return jwt.decode(token, secret_key, algorithms=[ALGORITHM])
     except JWTError:
         return None
 

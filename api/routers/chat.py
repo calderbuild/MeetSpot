@@ -1,13 +1,22 @@
 """Bilingual customer chat and preset questions."""
 
+from contextlib import asynccontextmanager
+import inspect
+import logging
 import os
 import time
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from api.routers.seo_pages import limiter
 from app.i18n import detect_language, t as _t
+
+try:
+    from app.logger import logger
+except ImportError:
+    logger = logging.getLogger("meetspot.chat")
 
 try:
     from app.llm import apply_gemini_compat_params
@@ -16,12 +25,38 @@ except ImportError:
 
 llm_available = apply_gemini_compat_params is not None
 router = APIRouter()
+CHAT_TIMEOUT_SECONDS = 20.0
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=1000)
 
 
 class AIChatRequest(BaseModel):
-    message: str
-    conversation_history: Optional[List[dict]] = []
-    lang: Optional[str] = ""
+    message: str = Field(..., min_length=1, max_length=1000)
+    conversation_history: Optional[List[ChatMessage]] = Field(
+        default_factory=list, max_length=10
+    )
+    lang: Optional[str] = Field(default="", max_length=10)
+
+
+@asynccontextmanager
+async def _open_llm_client(client_cls, api_key: str, base_url: str, timeout: float):
+    # Legacy mock in tests/test_llm_gemini_compat.py:142 omits `timeout` and async context methods.
+    params = inspect.signature(client_cls).parameters
+    accepts_timeout = "timeout" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+    kwargs = {"api_key": api_key, "base_url": base_url}
+    if accepts_timeout:
+        kwargs["timeout"] = timeout
+    client = client_cls(**kwargs)
+    if hasattr(client, "__aenter__") and hasattr(client, "__aexit__"):
+        async with client as managed:
+            yield managed
+    else:
+        yield client
 
 
 # MeetSpot AI客服系统提示词
@@ -138,14 +173,15 @@ async def get_preset_questions(raw_request: Request):
 
 
 @router.post("/api/ai_chat")
-async def ai_chat(request: AIChatRequest, raw_request: Request = None):
+@limiter.limit("10/minute")
+async def ai_chat(request: Request, payload: AIChatRequest):
     """AI chat endpoint - bilingual."""
     start_time = time.time()
-    lang = request.lang or (detect_language(raw_request) if raw_request else "zh")
+    lang = payload.lang or detect_language(request)
 
     try:
         if not llm_available:
-            print("LLM module unavailable, using fallback")
+            logger.info("ai_chat_fallback reason=llm_unavailable")
             return {
                 "success": True,
                 "response": _t("api.chat.fallback", lang),
@@ -173,7 +209,7 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
             providers.append((llm_api_key, llm_api_base, llm_model))
 
         if not providers:
-            print("LLM_API_KEY / GEMINI_API_KEY not configured")
+            logger.warning("ai_chat_fallback reason=no_provider_key")
             return {
                 "success": True,
                 "response": _t("api.chat.configuring", lang),
@@ -188,17 +224,20 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
         )
         messages = [{"role": "system", "content": system_prompt}]
 
-        if request.conversation_history:
-            recent_history = request.conversation_history[-10:]
-            messages.extend(recent_history)
+        if payload.conversation_history:
+            messages.extend(
+                [
+                    {"role": item.role, "content": item.content}
+                    for item in payload.conversation_history[-10:]
+                ]
+            )
 
-        messages.append({"role": "user", "content": request.message})
+        messages.append({"role": "user", "content": payload.message})
 
         ai_response = None
         last_err = None
         for idx, (p_key, p_base, p_model) in enumerate(providers):
             try:
-                client = AsyncOpenAI(api_key=p_key, base_url=p_base)
                 req_kwargs = apply_gemini_compat_params(
                     {
                         "model": p_model,
@@ -209,8 +248,16 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
                     p_base,
                     p_model,
                 )
-                print(f"[AI Chat] calling LLM ({p_model}), messages: {len(messages)}")
-                response = await client.chat.completions.create(**req_kwargs)
+                logger.info(
+                    f"ai_chat_llm_call model={p_model} message_count={len(messages)}"
+                )
+                async with _open_llm_client(
+                    AsyncOpenAI,
+                    api_key=p_key,
+                    base_url=p_base,
+                    timeout=CHAT_TIMEOUT_SECONDS,
+                ) as client:
+                    response = await client.chat.completions.create(**req_kwargs)
                 choice = response.choices[0] if response.choices else None
                 content = choice.message.content if choice and choice.message else None
                 if not content:
@@ -225,16 +272,19 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
             except Exception as provider_err:
                 last_err = provider_err
                 if idx + 1 < len(providers):
-                    print(
-                        f"[AI Chat] provider {p_model} failed ({type(provider_err).__name__}), "
-                        f"falling back to {providers[idx + 1][2]}"
+                    logger.warning(
+                        f"ai_chat_provider_fallback failed_model={p_model} "
+                        f"error_type={type(provider_err).__name__} "
+                        f"next_model={providers[idx + 1][2]}"
                     )
                     continue
                 raise last_err
 
         processing_time = time.time() - start_time
 
-        print(f"[AI Chat] response generated, time: {processing_time:.2f}s")
+        logger.info(
+            f"ai_chat_completed processing_time_ms={int(processing_time * 1000)}"
+        )
 
         return {
             "success": True,
@@ -244,11 +294,10 @@ async def ai_chat(request: AIChatRequest, raw_request: Request = None):
         }
 
     except Exception as e:
-        print(f"[AI Chat] error: {str(e)}")
+        logger.error(f"ai_chat_failed error_type={type(e).__name__}")
         return {
             "success": False,
             "response": _t("api.chat.error", lang),
-            "error": str(e),
             "processing_time": time.time() - start_time,
             "mode": "error",
         }

@@ -52,9 +52,9 @@ def _serialize_user(user: User) -> dict:
 
 @router.post("/send_code")
 async def send_code(payload: SendCodeRequest):
-    """下发登录验证码，MVP阶段固定返回Mock值。"""
-    code = await send_login_code(payload.phone)
-    return {"success": True, "message": "验证码已发送", "code": code}
+    """下发登录验证码，不在响应体中回传验证码明文。"""
+    await send_login_code(payload.phone)
+    return {"success": True, "message": "验证码已发送"}
 
 
 @router.post("/verify_code", response_model=AuthResponse)

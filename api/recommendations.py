@@ -1,42 +1,52 @@
 """Recommendation request contracts and automatic mode selection."""
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field, constr
+from pydantic import BaseModel, Field, conint, constr
 
 
 class LocationRequest(BaseModel):
-    locations: List[str]
-    venue_types: Optional[List[str]] = ["咖啡馆"]
-    user_requirements: Optional[str] = ""
+    locations: List[constr(min_length=1, max_length=200)] = Field(
+        ..., min_length=2, max_length=10
+    )
+    venue_types: Optional[List[constr(max_length=100)]] = Field(
+        default_factory=lambda: ["咖啡馆"], max_length=10
+    )
+    user_requirements: Optional[str] = Field(default="", max_length=500)
 
 
 class LocationCoord(BaseModel):
     """预解析的地址坐标信息（来自前端 Autocomplete 选择）"""
 
-    name: str  # 用户选择的地点名称
-    address: str  # 完整地址
-    lng: float  # 经度
-    lat: float  # 纬度
-    city: Optional[str] = ""  # 城市名
+    name: str = Field(..., max_length=200)  # 用户选择的地点名称
+    address: str = Field(..., max_length=300)  # 完整地址
+    lng: float = Field(..., ge=-180.0, le=180.0)  # 经度
+    lat: float = Field(..., ge=-90.0, le=90.0)  # 纬度
+    city: Optional[str] = Field(default="", max_length=100)  # 城市名
 
 
 class MeetSpotRequest(BaseModel):
-    locations: List[str]
-    keywords: Optional[str] = "咖啡馆"
-    place_type: Optional[str] = ""
-    user_requirements: Optional[str] = ""
+    locations: List[constr(min_length=1, max_length=200)] = Field(
+        ..., min_length=2, max_length=10
+    )
+    keywords: Optional[str] = Field(default="咖啡馆", max_length=100)
+    place_type: Optional[str] = Field(default="", max_length=100)
+    user_requirements: Optional[str] = Field(default="", max_length=500)
     # 筛选条件
-    min_rating: Optional[float] = 0.0  # 最低评分 (0-5)
-    max_distance: Optional[int] = 100000  # 最大距离 (米)
-    price_range: Optional[str] = ""  # 价格区间: economy/mid/high
+    min_rating: Optional[float] = Field(default=0.0, ge=0.0, le=5.0)  # 最低评分 (0-5)
+    max_distance: Optional[int] = Field(default=100000, gt=0, le=500000)  # 最大距离 (米)
+    price_range: Optional[str] = Field(default="", max_length=20)  # 价格区间: economy/mid/high
     # 预解析坐标（可选，由前端 Autocomplete 提供）
-    location_coords: Optional[List[LocationCoord]] = None
-    language: Optional[str] = ""
+    location_coords: Optional[List[LocationCoord]] = Field(default=None, max_length=10)
+    language: Optional[str] = Field(default="", max_length=10)
     # 每人最大可接受通勤分钟数（可选，与 locations 平行索引；元素为 None 表示该参与者不设限）。
     # 目前仅 Google 路径（language="en"）生效，未提供时行为与之前完全一致
-    commute_budgets: Optional[List[Optional[int]]] = None
-    transport_mode: Optional[str] = "TRANSIT"  # Routes API travelMode
+    commute_budgets: Optional[List[Optional[conint(ge=1, le=180)]]] = Field(
+        default=None, max_length=10
+    )
+    transport_mode: Optional[
+        Literal["TRANSIT", "DRIVE", "WALK", "BICYCLE", "TWO_WHEELER"]
+    ] = "TRANSIT"  # Routes API travelMode
     # 每人口味（可选，与 locations 平行索引，如 "Taylor Swift, Barbie"）。用 Qloo 按最不满意的人
     # 给场所排序；仅 Google 路径（language="en"）且配置了 QLOO_API_KEY 时生效
     # 每人一项、每项 200 字以内（与前端 maxlength / 10 个地点上限一致），限制打到 Qloo 的请求数
