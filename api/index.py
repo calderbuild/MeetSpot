@@ -272,9 +272,23 @@ def _create_agent_for_lang(lang: str):
     return create_meetspot_agent(lang) if accepts_lang else create_meetspot_agent()
 
 
+PROD_DEFAULT_CORS_ORIGIN = "https://meetspot-irq2.onrender.com"
+
+
 def _parse_cors_origins(raw_value: str) -> List[str]:
     origins = [origin.strip() for origin in raw_value.split(",") if origin.strip()]
     return origins or ["*"]
+
+
+def _resolve_cors_origins() -> tuple[List[str], bool]:
+    origins = _parse_cors_origins(os.getenv("CORS_ALLOW_ORIGINS", "*"))
+    if _is_prod_env():
+        explicit = [origin for origin in origins if origin != "*"]
+        if not explicit:
+            return [PROD_DEFAULT_CORS_ORIGIN], False
+        return explicit, False
+    allow_all = "*" in origins
+    return (["*"] if allow_all else origins), allow_all
 
 
 def _quota_exceeded_response(
@@ -290,9 +304,8 @@ def _quota_exceeded_response(
     }
 
 
-# 配置CORS（生产环境禁止 "*" + credentials 组合）
-cors_origins = _parse_cors_origins(os.getenv("CORS_ALLOW_ORIGINS", "*"))
-cors_allow_all = "*" in cors_origins
+# 配置CORS（生产环境锁定精确来源，禁止 "*" + credentials 组合）
+cors_origins, cors_allow_all = _resolve_cors_origins()
 
 
 @asynccontextmanager
@@ -626,8 +639,15 @@ async def _run_with_admission(
                 if used_today >= quota.FREE_DAILY_LIMIT:
                     return _quota_exceeded_response(used_today, start_time, lang)
         except Exception as e:
-            # 免费次数检查失败不阻塞主流程
-            logger.warning(f"free_quota_check_failed error_type={type(e).__name__}")
+            logger.error(f"free_quota_check_failed error_type={type(e).__name__}")
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Quota service temporarily unavailable. Please try again later."
+                    if lang == "en"
+                    else "配额服务暂时不可用，请稍后重试"
+                ),
+            )
 
     try:
         async with _get_request_semaphore():
