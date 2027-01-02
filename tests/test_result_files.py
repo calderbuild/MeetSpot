@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from uuid import UUID
@@ -15,10 +16,11 @@ def test_publish_retains_previous_pages_only_after_success(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
     directory = Path("workspace/js_src")
     directory.mkdir(parents=True)
+    base_ts = int(time.time()) - 100
     for index in range(52):
         path = directory / f"place_recommendation_{index}.html"
         path.write_text(str(index))
-        os.utime(path, (index + 1, index + 1))
+        os.utime(path, (base_ts + index, base_ts + index))
     other = directory / "notes.html"
     other.write_text("untouched")
 
@@ -84,3 +86,31 @@ def test_publication_retries_name_collision(tmp_path, monkeypatch):
     second = result_files.write_result_page("second")
     assert first != second
     assert [Path(path).read_text() for path in (first, second)] == ["first", "second"]
+
+
+def test_publish_prunes_pages_older_than_24h(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    directory = Path("workspace/js_src")
+    directory.mkdir(parents=True)
+    now = time.time()
+    expired = directory / "place_recommendation_expired.html"
+    expired.write_text("old", encoding="utf-8")
+    os.utime(expired, (now - result_files.RESULT_MAX_AGE_SECONDS - 60,) * 2)
+    fresh = directory / "place_recommendation_fresh.html"
+    fresh.write_text("fresh", encoding="utf-8")
+    os.utime(fresh, (now - 60,) * 2)
+    other = directory / "notes.html"
+    other.write_text("keep", encoding="utf-8")
+    os.utime(other, (now - result_files.RESULT_MAX_AGE_SECONDS - 3600,) * 2)
+
+    kept_expired = result_files.write_result_page(
+        "opt-out", keep_previous=None, max_age_seconds=None
+    )
+    assert expired.exists() and fresh.exists() and other.exists()
+
+    published = result_files.write_result_page("new", keep_previous=None)
+    assert not expired.exists()
+    assert fresh.exists()
+    assert other.exists()
+    assert Path(kept_expired).exists()
+    assert Path(published).exists()
