@@ -1,0 +1,101 @@
+id: PM-2027-001
+created_at: '2027-01-02T05:57:28.020068+00:00'
+source_commit: 450a22e
+severity: medium
+title: comprehensive hardening across auth, quota, paymen
+description: '* fix(security): harden frontend, electron, workflows, and docker
+
+
+  * fix(security): harden auto-merge trust boundary and html_url check
+
+
+  * fix(payment): harden webhooks, signatures, atomic credits, and result ids
+
+
+  * fix(security): harden edge routes, auth gate, admission, and chat
+
+
+  * fix(core): boun'
+root_cause: See commit body for details
+triggers:
+  files:
+  - .dockerignore
+  - .github/workflows/auto-merge-clean.yml
+  - .github/workflows/ci.yml
+  - .github/workflows/keep-alive.yml
+  - .github/workflows/lighthouse-ci.yml
+  functions:
+  - _get_request_semaphore
+  - _generate_recommendations
+  - _resolve_cors_origins
+  - _quota_exceeded_response
+  - _is_prod_env
+  patterns: []
+  keywords: &id001
+  - security
+fix_pattern:
+  approach: comprehensive hardening across auth, quota, payment, deps, CI, and sandbox
+    verification (#111)
+  key_changes:
+  - comprehensive hardening across auth, quota, payment, deps, CI, and sandbox verification
+    (#111)
+verification:
+- Review related code changes
+related:
+  files_changed:
+  - .dockerignore
+  - .github/workflows/auto-merge-clean.yml
+  - .github/workflows/ci.yml
+  - .github/workflows/keep-alive.yml
+  - .github/workflows/lighthouse-ci.yml
+  - .github/workflows/postmortem-check.yml
+  - .github/workflows/postmortem-update.yml
+  - Dockerfile
+  - README.md
+  - README_ZH.md
+  - api/index.py
+  - api/quota.py
+  - api/recommendations.py
+  - api/routers/auth.py
+  - api/routers/chat.py
+  - api/routers/payment.py
+  - api/routers/seo_pages.py
+  - app/agent/meetspot_agent.py
+  - app/agent/tools.py
+  - app/auth/jwt.py
+  - app/auth/sms.py
+  - app/config.py
+  - app/db/payment_crud.py
+  - app/geography.py
+  - app/llm.py
+  - app/logger.py
+  - app/models/payment.py
+  - app/payment/revenuecat.py
+  - app/payment/signature.py
+  - app/result_files.py
+  - app/tool/google_maps_client.py
+  - app/tool/meetspot_recommender.py
+  - app/tool/qloo_client.py
+  - desktop/main.js
+  - desktop/package-lock.json
+  - desktop/package.json
+  - locales/en.json
+  - locales/zh.json
+  - public/meetspot_finder.html
+  - requirements.txt
+  - templates/components/ai_chat.html
+  - templates/pages/about.html
+  - templates/pages/home.html
+  - templates/results/place-card.html
+  - tests/test_core_hardening.py
+  - tests/test_discovery_contracts.py
+  - tests/test_edge_auth_security.py
+  - tests/test_frontend_ci_contracts.py
+  - tests/test_payment_hardening.py
+  - tests/test_quota.py
+  - tests/test_ranking_contracts.py
+  - tests/test_result_files.py
+  - tests/test_security_hardening.py
+  - tests/test_seo_i18n_routes.py
+  - web_server.py
+tags: *id001
