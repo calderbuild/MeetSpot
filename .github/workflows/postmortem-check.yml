@@ -45,10 +45,13 @@ jobs:
 
       - name: Check for postmortem matches
         id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # Determine base ref
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_REF="${{ github.event.pull_request.base.sha }}"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_REF="$PR_BASE_SHA"
           else
             BASE_REF="HEAD~1"
           fi
@@ -96,7 +99,7 @@ jobs:
               '',
               'Run locally with:',
               '```bash',
-              'python tools/postmortem_check.py --base ${{ github.event.pull_request.base.sha }}',
+              'python tools/postmortem_check.py --base ${context.payload.pull_request?.base?.sha || 'HEAD~1'}',
               '```',
             ].join('\n');
 
