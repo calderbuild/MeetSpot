@@ -291,3 +291,60 @@ def test_dockerignore_and_dockerfile_hardening():
     assert apt_match is not None
     assert not re.search(r"\bgit\b", apt_match.group(0))
     assert "${PORT:-8000}" in dockerfile
+
+
+def test_ai_chat_caps_input_and_guards_history():
+    html = _read("templates/components/ai_chat.html")
+    textarea_match = re.search(r"<textarea\b[^>]*id=\"chatInput\"[^>]*>", html, re.S)
+    assert textarea_match is not None
+    assert 'maxlength="1000"' in textarea_match.group(0)
+
+    fn_match = re.search(r"async function sendMessage\(\)\s*\{.*?\n\}", html, re.S)
+    assert fn_match is not None
+    fn_code = fn_match.group(0)
+    assert "message.length > 1000" in fn_code
+    assert "historyToSend = conversationHistory.slice(-10)" in fn_code
+    assert "if (response.ok && data && data.success)" in fn_code
+    assert "reply.slice(0, 1000)" in fn_code
+
+    harness = (
+        "const assert = require('assert');\n"
+        "let isTyping = false;\n"
+        "let conversationHistory = [];\n"
+        "const messages = [];\n"
+        "const fetchCalls = [];\n"
+        "const inputEl = { value: '', style: { height: '' } };\n"
+        "const document = { getElementById: () => inputEl };\n"
+        "function addMessage(content, type) { messages.push({ content, type }); }\n"
+        "function showTypingIndicator() {}\n"
+        "function hideTypingIndicator() {}\n"
+        "let nextResp = null;\n"
+        "async function fetch(url, opts) { fetchCalls.push(JSON.parse(opts.body)); return nextResp; }\n"
+        + fn_code
+        + "\n(async () => {\n"
+        "  inputEl.value = 'x'.repeat(1001);\n"
+        "  await sendMessage();\n"
+        "  assert.strictEqual(fetchCalls.length, 0);\n"
+        "  assert.strictEqual(conversationHistory.length, 0);\n"
+        "  inputEl.value = 'hello';\n"
+        "  nextResp = { ok: true, json: async () => ({ success: true, response: 'a'.repeat(1500) }) };\n"
+        "  await sendMessage();\n"
+        "  assert.deepStrictEqual(fetchCalls[0].conversation_history, []);\n"
+        "  assert.strictEqual(conversationHistory.length, 2);\n"
+        "  assert.strictEqual(conversationHistory[0].role, 'user');\n"
+        "  assert.strictEqual(conversationHistory[0].content, 'hello');\n"
+        "  assert.strictEqual(conversationHistory[1].role, 'assistant');\n"
+        "  assert.strictEqual(conversationHistory[1].content.length, 1000);\n"
+        "  inputEl.value = 'second';\n"
+        "  nextResp = { ok: false, status: 429, json: async () => ({ detail: 'rate limited' }) };\n"
+        "  await sendMessage();\n"
+        "  assert.strictEqual(fetchCalls[1].conversation_history.length, 2);\n"
+        "  assert.strictEqual(conversationHistory.length, 2);\n"
+        "  inputEl.value = 'third';\n"
+        "  nextResp = { ok: false, status: 500, json: async () => { throw new Error('not json'); } };\n"
+        "  await sendMessage();\n"
+        "  assert.strictEqual(conversationHistory.length, 2);\n"
+        "})().catch((err) => { console.error(err); process.exit(1); });\n"
+    )
+    res = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr or res.stdout

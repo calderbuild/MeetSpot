@@ -710,3 +710,45 @@ def test_chat_system_prompts_contain_no_stale_claims():
         assert "完全免费" not in prompt
         assert "completely free" not in prompt.lower()
         assert "60+" not in prompt
+
+
+def test_agent_timeout_falls_back_before_outer_timeout(monkeypatch):
+    assert api.index.AGENT_TIMEOUT == 15
+    assert api.index.REQUEST_TIMEOUT_SECONDS == 40
+    assert api.index.REQUEST_TIMEOUT_SECONDS > api.index.AGENT_TIMEOUT
+
+    monkeypatch.setattr(quota, "FREE_DAILY_LIMIT", 0)
+    monkeypatch.setattr(api.index, "AGENT_TIMEOUT", 0.05)
+    monkeypatch.setattr(api.index, "REQUEST_TIMEOUT_SECONDS", 0.5)
+
+    class SlowAgent:
+        async def recommend(self, locations, keywords, requirements):
+            await asyncio.sleep(0.3)
+            return {"success": True, "recommendation": "too late"}
+
+    async def fake_execute(self, **kwargs):
+        return SimpleNamespace(
+            output="fallback rule ok", html_url="/workspace/js_src/fallback.html"
+        )
+
+    cfg = SimpleNamespace(
+        amap=SimpleNamespace(api_key="amap-k"),
+        google_maps=SimpleNamespace(api_key=""),
+    )
+    monkeypatch.setattr(api.index, "config", cfg)
+    monkeypatch.setattr(api.index, "agent_available", True)
+    monkeypatch.setattr(api.index, "create_meetspot_agent", lambda lang="zh": SlowAgent())
+    monkeypatch.setattr(
+        "app.tool.meetspot_recommender.CafeRecommender.execute", fake_execute
+    )
+
+    req = MeetSpotRequest(
+        locations=["A", "B", "C", "D"],
+        keywords="cafe restaurant tea",
+        user_requirements="quiet parking",
+        language="en",
+    )
+    res = asyncio.run(api.index.find_meetspot(req, raw_request=None))
+    assert res["success"] is True
+    assert res["mode"] == "rule_llm"
+    assert res["output"] == "fallback rule ok"

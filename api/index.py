@@ -11,7 +11,8 @@ from typing import List
 
 # 并发控制：防止OOM，保证每个请求都能完成
 MAX_CONCURRENT_REQUESTS = 3  # 最大同时处理请求数
-REQUEST_TIMEOUT_SECONDS = 25
+AGENT_TIMEOUT = 15  # 秒，给规则模式回退预留时间
+REQUEST_TIMEOUT_SECONDS = 40  # 外层总超时 = Agent 超时 + 规则回退余量
 _loop_semaphores: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
@@ -734,7 +735,6 @@ async def _process_meetspot_request(
             logger.info("agent_mode_invoked")
             try:
                 agent = _create_agent_for_lang(lang)
-                AGENT_TIMEOUT = 25  # 秒
                 agent_result = await asyncio.wait_for(
                     agent.recommend(
                         locations=request.locations,

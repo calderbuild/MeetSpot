@@ -538,6 +538,7 @@
         <textarea
             id="chatInput"
             placeholder="{{ t['chat.input_placeholder'] }}"
+            maxlength="1000"
             rows="1"
             onkeydown="handleKeyDown(event)"
             oninput="autoResize(this)"
@@ -596,9 +597,15 @@ async function sendMessage() {
 
     if (!message || isTyping) return;
 
+    if (message.length > 1000) {
+        addMessage('{{ lang }}' === 'en' ? 'Message must be 1000 characters or fewer.' : '消息长度不能超过 1000 个字符。', 'ai');
+        return;
+    }
+
+    const historyToSend = conversationHistory.slice(-10);
+
     // Add user message
     addMessage(message, 'user');
-    conversationHistory.push({ role: 'user', content: message });
 
     // Clear input
     input.value = '';
@@ -614,20 +621,27 @@ async function sendMessage() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 message: message,
-                conversation_history: conversationHistory.slice(-10),
+                conversation_history: historyToSend,
                 lang: '{{ lang }}'
             })
         });
 
-        const data = await response.json();
+        let data = null;
+        try {
+            data = await response.json();
+        } catch (_) {
+            data = null;
+        }
 
         // Remove typing indicator
         hideTypingIndicator();
         isTyping = false;
 
-        if (data.success) {
-            addMessage(data.response, 'ai');
-            conversationHistory.push({ role: 'assistant', content: data.response });
+        if (response.ok && data && data.success) {
+            const reply = String(data.response || '');
+            addMessage(reply, 'ai');
+            conversationHistory.push({ role: 'user', content: message });
+            conversationHistory.push({ role: 'assistant', content: reply.slice(0, 1000) });
         } else {
             addMessage('{{ t["chat.error_generic"] }}', 'ai');
         }
