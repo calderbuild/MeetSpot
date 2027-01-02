@@ -646,3 +646,67 @@ def test_request_semaphore_binds_per_event_loop():
     sem2 = asyncio.run(get_sem())
     assert isinstance(sem1, asyncio.Semaphore)
     assert sem1 is not sem2
+
+
+# ---------------------------------------------------------------------------
+# Wave 3: Prod CORS lock, fail-closed quota DB errors, accurate chat prompt
+# ---------------------------------------------------------------------------
+
+
+def test_prod_cors_locks_to_canonical_origin(monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("CORS_ALLOW_ORIGINS", raising=False)
+
+    origins, allow_all = api.index._resolve_cors_origins()
+    assert allow_all is False
+    assert origins == ["https://meetspot-irq2.onrender.com"]
+
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "*")
+    origins, allow_all = api.index._resolve_cors_origins()
+    assert allow_all is False
+    assert origins == ["https://meetspot-irq2.onrender.com"]
+
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "*, https://app.example.com")
+    origins, allow_all = api.index._resolve_cors_origins()
+    assert allow_all is False
+    assert origins == ["https://app.example.com"]
+
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "*")
+    dev_origins, dev_allow_all = api.index._resolve_cors_origins()
+    assert dev_allow_all is True
+    assert dev_origins == ["*"]
+
+
+def test_quota_db_error_fails_closed_with_503(monkeypatch):
+    monkeypatch.setattr(quota, "FREE_DAILY_LIMIT", 1)
+    monkeypatch.setattr(quota, "client_ip", lambda req: "203.0.113.42")
+    called = []
+
+    async def boom_usage(db, ip_address):
+        raise RuntimeError("DB_CONNECTION_LOST")
+
+    async def fake_process(request, start_time, lang="zh"):
+        called.append(True)
+        return {"success": True, "mode": "rule_llm"}
+
+    monkeypatch.setattr("app.db.database.AsyncSessionLocal", _FakeSession)
+    monkeypatch.setattr("app.db.payment_crud.get_free_usage_today", boom_usage)
+    monkeypatch.setattr(api.index, "_process_meetspot_request", fake_process)
+
+    resp = TestClient(api.index.app).post(
+        "/api/find_meetspot",
+        json={"locations": ["Times Square", "SoHo"], "language": "en"},
+    )
+    assert resp.status_code == 503
+    assert "DB_CONNECTION_LOST" not in resp.text
+    assert called == []
+
+
+def test_chat_system_prompts_contain_no_stale_claims():
+    for prompt in (chat.MEETSPOT_SYSTEM_PROMPT, chat.MEETSPOT_SYSTEM_PROMPT_EN):
+        assert "GPT-4o" not in prompt
+        assert "完全免费" not in prompt
+        assert "completely free" not in prompt.lower()
+        assert "60+" not in prompt
