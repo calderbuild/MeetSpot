@@ -638,6 +638,15 @@ async function sendMessage() {
     }
 }
 
+function escapeHtml(text) {
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function addMessage(content, type) {
     const messagesContainer = document.getElementById('chatMessages');
     const messageDiv = document.createElement('div');
@@ -650,7 +659,7 @@ function addMessage(content, type) {
     if (type === 'ai') {
         formattedContent = parseMarkdown(content);
     } else {
-        formattedContent = content.replace(/\n/g, '<br>');
+        formattedContent = escapeHtml(content).replace(/\n/g, '<br>');
     }
 
     messageDiv.innerHTML = `
@@ -665,10 +674,7 @@ function addMessage(content, type) {
 // Simple markdown parser for chat messages
 function parseMarkdown(text) {
     // Escape HTML first to prevent XSS
-    let html = text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+    let html = escapeHtml(text);
 
     // Parse markdown patterns
     // Bold: **text** or __text__

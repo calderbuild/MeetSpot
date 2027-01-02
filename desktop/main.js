@@ -15,12 +15,37 @@ function createWindow() {
     },
   });
 
-  // Keep MeetSpot inside the app window; send other sites to the default browser.
+  const parseUrl = (rawUrl) => {
+    try {
+      return new URL(rawUrl);
+    } catch {
+      return null;
+    }
+  };
+
+  // Keep MeetSpot inside the app window; send external http(s) sites to the default browser.
   const appOrigin = new URL(MEETSPOT_URL).origin;
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (new URL(url).origin === appOrigin) return { action: "allow" };
-    shell.openExternal(url);
+    const parsed = parseUrl(url);
+    if (!parsed) return { action: "deny" };
+    if (parsed.origin === appOrigin) return { action: "allow" };
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      shell.openExternal(parsed.href);
+    }
     return { action: "deny" };
+  });
+
+  win.webContents.on("will-navigate", (event, url) => {
+    const parsed = parseUrl(url);
+    if (!parsed) {
+      event.preventDefault();
+      return;
+    }
+    if (parsed.origin === appOrigin) return;
+    event.preventDefault();
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      shell.openExternal(parsed.href);
+    }
   });
 
   win.loadURL(MEETSPOT_URL);
