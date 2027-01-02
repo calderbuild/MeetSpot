@@ -64,7 +64,14 @@ def test_smart_center_reports_real_density_transit_and_worst_commute(monkeypatch
     center, evaluation = asyncio.run(tool.calculate_smart_center([(-0.01, 0.0), (0.01, 0.0)]))
     assert center == pytest.approx((0, 0))
     best = evaluation["all_candidates"][0]
-    assert best["details"]["scores"] == {"poi_density": 40, "transit": 15, "fairness": 30}
-    assert best["score"] == evaluation["best_score"] == 85
-    assert best["details"]["distances"] == pytest.approx([850, 850])
-    assert best["details"]["max_distance"] == pytest.approx(850)
+    assert best["details"]["scores"] == {
+        "poi_density": 40,
+        "transit": 15,
+        "fairness": pytest.approx(24.440253667772062),
+    }
+    assert best["score"] == pytest.approx(evaluation["best_score"])
+    assert best["score"] == pytest.approx(79.44025366777206)
+    assert best["details"]["distances"] == pytest.approx(
+        [1111.9492664455874, 1111.9492664455874]
+    )
+    assert best["details"]["max_distance"] == pytest.approx(1111.9492664455874)

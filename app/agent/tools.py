@@ -152,7 +152,7 @@ class CalculateCenterTool(_RecommendationTool):
                 center, evaluation_details = await self.recommender.calculate_smart_center(
                     coord_tuples, keywords
                 )
-                logger.info(f"智能中心点算法完成，最优中心: {center}")
+                logger.info("智能中心点算法完成")
             else:
                 # 使用简单几何中心
                 center = geographic_center(coord_tuples)
@@ -526,6 +526,7 @@ Use it after calculate_center whenever participants gave tastes."""
     ) -> ToolResult:
         from app.tool.qloo_client import pct_to_rank, rank_venues, resolve_people
 
+        participants = participants[:10]
         people = await resolve_people(
             [p.get("name", f"Person {i + 1}") for i, p in enumerate(participants)],
             [p.get("tastes", "") for p in participants],

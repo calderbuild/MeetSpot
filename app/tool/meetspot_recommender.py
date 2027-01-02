@@ -205,22 +205,27 @@ class CafeRecommender(BaseTool):
             )
 
             center_evaluation: Optional[Dict] = None
-            if (
-                commute_budgets
-                and any(b for b in commute_budgets if b)
-                and self.map_provider == "google"
-            ):
-                participant_names = [loc.get("name", "") for loc in location_info]
-                center_point, center_evaluation = await self.calculate_smart_center(
-                    coordinates,
-                    keywords=keywords,
-                    commute_budgets=commute_budgets,
-                    transport_mode=transport_mode,
-                    participant_names=participant_names,
-                )
-            else:
-                center_point = geographic_center(coordinates)
-            fair_heat: Dict[str, Dict] = await heat_task if heat_task else {}
+            try:
+                if (
+                    commute_budgets
+                    and any(b for b in commute_budgets if b)
+                    and self.map_provider == "google"
+                ):
+                    participant_names = [loc.get("name", "") for loc in location_info]
+                    center_point, center_evaluation = await self.calculate_smart_center(
+                        coordinates,
+                        keywords=keywords,
+                        commute_budgets=commute_budgets,
+                        transport_mode=transport_mode,
+                        participant_names=participant_names,
+                    )
+                else:
+                    center_point = geographic_center(coordinates)
+                fair_heat: Dict[str, Dict] = await heat_task if heat_task else {}
+            finally:
+                if heat_task is not None and not heat_task.done():
+                    heat_task.cancel()
+                    await asyncio.gather(heat_task, return_exceptions=True)
             if fair_heat and center_evaluation:
                 center_point = self._prefer_taste_heat(
                     center_evaluation.get("commute_check"), fair_heat, center_point
@@ -318,11 +323,11 @@ class CafeRecommender(BaseTool):
             return RecommendationResult(output=result_text, html_url=html_url)
 
         except amap_client.AMapRequestError as exc:
-            logger.error(str(exc))
-            return RecommendationResult(output=f"推荐失败: {exc}")
+            logger.error(f"AMap 推荐请求失败: {type(exc).__name__}")
+            return RecommendationResult(output="推荐失败: 地图服务暂时不可用，请稍后重试。")
         except Exception as e:
-            logger.exception(f"场所推荐过程中发生错误: {str(e)}")
-            return RecommendationResult(output=f"推荐失败: {str(e)}")
+            logger.exception(f"场所推荐过程中发生错误: {type(e).__name__}")
+            return RecommendationResult(output="推荐失败: 服务暂时不可用，请稍后重试。")
 
     async def _resolve_locations(
         self, locations: List[str], pre_resolved_coords: Optional[List[dict]]
@@ -367,13 +372,13 @@ class CafeRecommender(BaseTool):
             zip(locations, geocode_raw_results)
         ):
             if isinstance(result, Exception):
-                logger.error(f"地理编码异常: {location} - {result}")
+                logger.error(f"地理编码异常: index={i}, error={type(result).__name__}")
                 result = None
 
             if not result:
                 # 单个地址失败不中止整个请求，先记录，继续解析其余地址
                 failed_locations.append(location)
-                logger.warning(f"地址解析失败: {location}")
+                logger.warning(f"地址解析失败: index={i}")
                 continue
 
             geocode_results.append(
@@ -382,7 +387,7 @@ class CafeRecommender(BaseTool):
 
         if failed_locations and geocode_results:
             logger.warning(
-                f"部分地址解析失败，基于其余 {len(geocode_results)} 个地点继续推荐: {failed_locations}"
+                f"部分地址解析失败，成功 {len(geocode_results)} 个，失败 {len(failed_locations)} 个"
             )
 
         # 智能城市推断：检测是否有地点被解析到完全不同的城市
@@ -438,16 +443,21 @@ class CafeRecommender(BaseTool):
         return places, "餐厅（扩大范围）" if places else None
 
     async def _search_by_keywords(self, location: str, terms: List[str]) -> List[Dict]:
+        unique_terms = list(
+            dict.fromkeys(t.strip() for t in terms if t and t.strip())
+        )[:3]
+        if not unique_terms:
+            return []
         batches = await asyncio.gather(
-            *(self.search_pois(location, term, radius=5000) for term in terms),
+            *(self.search_pois(location, term, radius=5000) for term in unique_terms),
             return_exceptions=True,
         )
         places = {}
-        for term, batch in zip(terms, batches):
+        for term, batch in zip(unique_terms, batches):
             if isinstance(batch, BaseException):
                 if isinstance(batch, asyncio.CancelledError):
                     raise batch
-                logger.error(f"搜索 '{term}' 时出错: {batch}")
+                logger.error(f"关键词搜索异常: error={type(batch).__name__}")
                 continue
             for place in batch or []:
                 key = (place.get("name", ""), place.get("location", ""))
@@ -483,7 +493,7 @@ class CafeRecommender(BaseTool):
 
         mapped = alias_to_fullname.get(normalized)
         if mapped:
-            logger.info(f"地址别名映射: '{normalized}' -> '{mapped}'")
+            logger.info("命中地址别名映射")
             return mapped
 
         return normalized
@@ -526,7 +536,7 @@ class CafeRecommender(BaseTool):
             return ""
 
         best_city = max(votes, key=votes.get)
-        logger.info(f"城市提示投票: {votes} -> '{best_city}'")
+        logger.info(f"城市提示投票完成: candidate_cities={len(votes)}")
         return best_city
 
     async def _geocode_via_poi(
@@ -571,7 +581,8 @@ class CafeRecommender(BaseTool):
                 "name": poi.get("name", address),
                 "_source": "poi",
             }
-        except Exception:
+        except Exception as e:
+            logger.debug(f"POI 地理编码失败: {type(e).__name__}")
             return None
 
     def _select_best_poi(
@@ -699,7 +710,7 @@ class CafeRecommender(BaseTool):
             if result:
                 _remember(self.geocode_cache, cache_key, result, self.GEOCODE_CACHE_MAX)
                 return result
-            logger.warning(f"Google Geocoding 失败，地址: {address}")
+            logger.warning("Google Geocoding 失败")
             return None
 
         # 确保API密钥已设置
@@ -737,7 +748,7 @@ class CafeRecommender(BaseTool):
                 status, data = await amap_client.get_json("geocode/geo", params)
                 if status != 200:
                     logger.error(
-                        f"高德地图API地理编码请求失败: {status}, 地址: {address}, 尝试: {attempt + 1}"
+                        f"高德地图API地理编码请求失败: {status}, 尝试: {attempt + 1}"
                     )
                     if attempt == max_retries - 1:
                         return None
@@ -747,21 +758,19 @@ class CafeRecommender(BaseTool):
                 # 检查API限制错误
                 if data.get("info") == "CUQPS_HAS_EXCEEDED_THE_LIMIT":
                     logger.warning(
-                        f"API并发限制超出，地址: {address}, 尝试: {attempt + 1}, 等待后重试"
+                        f"API并发限制超出, 尝试: {attempt + 1}, 等待后重试"
                     )
                     if attempt == max_retries - 1:
-                        logger.error(
-                            f"地理编码失败: API并发限制超出，地址: {address}"
-                        )
+                        logger.error("地理编码失败: API并发限制超出")
                         return None
                     await asyncio.sleep(
                         0.5 * (attempt + 1)
                     )  # 500ms延迟（优化：原为2s）
                     continue
 
-                if data["status"] != "1" or not data["geocodes"]:
+                if data.get("status") != "1" or not data.get("geocodes"):
                     logger.error(
-                        f"地理编码失败: {data.get('info', '未知错误')}, 地址: {address}"
+                        f"地理编码失败: {data.get('info', '未知错误')}"
                     )
                     return None
 
@@ -772,7 +781,7 @@ class CafeRecommender(BaseTool):
 
             except Exception as e:
                 logger.error(
-                    f"地理编码请求异常: {str(e)}, 地址: {address}, 尝试: {attempt + 1}"
+                    f"地理编码请求异常: {type(e).__name__}, 尝试: {attempt + 1}"
                 )
                 if attempt == max_retries - 1:
                     return None
@@ -866,10 +875,7 @@ class CafeRecommender(BaseTool):
                 if (
                     avg_distance > 100000 and current_city != main_city
                 ):  # 100km = 100000m
-                    logger.warning(
-                        f"检测到地点 '{location}' 被解析到远离其他地点的城市 "
-                        f"({current_city})，尝试用 {main_city} 重新解析"
-                    )
+                    logger.warning("检测到地点城市异常偏离，尝试用主城市重新解析")
 
                     # 尝试用主流城市名作为前缀重新解析
                     new_address = f"{main_city}{location}"
@@ -884,9 +890,7 @@ class CafeRecommender(BaseTool):
                         ) / len(other_coords)
 
                         if new_avg_distance < avg_distance:
-                            logger.info(
-                                f"成功将 '{location}' 重新解析为 {new_result.get('formatted_address')}"
-                            )
+                            logger.info("成功修正偏离地点的城市解析结果")
                             updated_results.append(
                                 {"original_location": location, "result": new_result}
                             )
@@ -928,7 +932,7 @@ class CafeRecommender(BaseTool):
 
         # 1. 计算几何中心
         geo_center = geographic_center(coordinates)
-        logger.info(f"几何中心: {geo_center}")
+        logger.info("几何中心计算完成")
 
         # 2. 生成候选点网格（在几何中心周围 1.5km 范围内）
         # grid_size=1 即 3x3 网格，减少候选数，避免高德 QPS 超限
@@ -939,19 +943,25 @@ class CafeRecommender(BaseTool):
 
         logger.info(f"生成了 {len(candidates)} 个候选中心点")
 
-        # 3. 评估每个候选点（POI 密度 + 交通便利性 + 直线距离公平性，不涉及真实通勤时间）
+        # 3. 评估每个候选点（有限并发，最多同时评估 3 个候选点）
         best_candidate = geo_center
         best_score = -1
-        evaluation_results = []
+        sem = asyncio.Semaphore(3)
 
-        for candidate in candidates:
-            score, details = await self._evaluate_center_candidate(
-                candidate, coordinates, keywords
-            )
+        async def _eval_bounded(candidate: Tuple[float, float]):
+            async with sem:
+                return await self._evaluate_center_candidate(
+                    candidate, coordinates, keywords
+                )
+
+        raw_evals = await asyncio.gather(
+            *(_eval_bounded(c) for c in candidates)
+        )
+        evaluation_results = []
+        for candidate, (score, details) in zip(candidates, raw_evals):
             evaluation_results.append(
                 {"point": candidate, "score": score, "details": details}
             )
-
             if score > best_score:
                 best_score = score
                 best_candidate = candidate
@@ -985,7 +995,7 @@ class CafeRecommender(BaseTool):
                     best_score,
                 )
 
-        logger.info(f"最优中心点: {best_candidate}, 评分: {best_score:.1f}")
+        logger.info(f"最优中心点计算完成, 评分: {best_score:.1f}")
 
         result_details = {
             "geo_center": geo_center,
@@ -1142,14 +1152,16 @@ class CafeRecommender(BaseTool):
             details["poi_count"] = poi_count
 
         except Exception as e:
-            logger.debug(f"POI 搜索失败: {e}")
+            logger.debug(f"POI 搜索失败: {type(e).__name__}")
             scores["poi_density"] = 10  # 给个基础分
 
         # 2. 交通便利性评分（30分）
+        subway_kw = "subway station" if self.map_provider == "google" else "地铁站"
+        bus_kw = "bus stop" if self.map_provider == "google" else "公交站"
         try:
             # 搜索地铁站
             transit_pois = await self.search_pois(
-                location=location_str, keywords="地铁站", radius=1000, offset=5
+                location=location_str, keywords=subway_kw, radius=1000, offset=5
             )
             transit_count = len(transit_pois)
 
@@ -1161,14 +1173,14 @@ class CafeRecommender(BaseTool):
             else:
                 # 搜索公交站
                 bus_pois = await self.search_pois(
-                    location=location_str, keywords="公交站", radius=500, offset=5
+                    location=location_str, keywords=bus_kw, radius=500, offset=5
                 )
                 scores["transit"] = min(15, len(bus_pois) * 5)
 
             details["transit_count"] = transit_count
 
         except Exception as e:
-            logger.debug(f"交通搜索失败: {e}")
+            logger.debug(f"交通搜索失败: {type(e).__name__}")
             scores["transit"] = 10
 
         # 3. 公平性评分（30分）
@@ -1243,7 +1255,7 @@ class CafeRecommender(BaseTool):
                 f"高德地图POI搜索失败: {status}"
             )
             return []
-        if data["status"] != "1":
+        if data.get("status") != "1":
             logger.error(
                 f"POI搜索API返回错误: {data.get('info', '未知错误')}"
             )

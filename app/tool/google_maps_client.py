@@ -46,19 +46,15 @@ async def google_geocode(
         async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
             async with session.get(GEOCODE_BASE, params=params) as resp:
                 if resp.status != 200:
-                    logger.error(
-                        f"Google Geocoding 请求失败: {resp.status}, 地址: {address}"
-                    )
+                    logger.error(f"Google Geocoding 请求失败: {resp.status}")
                     return None
                 data = await resp.json()
     except Exception as e:
-        logger.error(f"Google Geocoding 异常: {type(e).__name__}, 地址: {address}")
+        logger.error(f"Google Geocoding 异常: {type(e).__name__}")
         return None
 
     if data.get("status") != "OK":
-        logger.warning(
-            f"Google Geocoding 状态异常: {data.get('status')}, 地址: {address}"
-        )
+        logger.warning(f"Google Geocoding 状态异常: {data.get('status')}")
         return None
 
     results = data.get("results", [])
@@ -114,14 +110,14 @@ async def google_search_pois(
         return []
 
     if "," not in location:
-        logger.error(f"Google search_pois: location 格式错误 {location}")
+        logger.error("Google search_pois: location 格式错误")
         return []
     try:
         lng_str, lat_str = location.split(",", 1)
         lng = float(lng_str)
         lat = float(lat_str)
     except (ValueError, TypeError):
-        logger.error(f"Google search_pois: 坐标解析失败 {location}")
+        logger.error("Google search_pois: 坐标解析失败")
         return []
 
     capped_radius = min(max(radius, 100), 50000)
@@ -203,9 +199,10 @@ async def google_search_pois(
                 photos.append(
                     {
                         "title": "",
+                        "photo_name": ref,
                         "url": (
                             f"https://places.googleapis.com/v1/{ref}/media"
-                            f"?maxWidthPx=400&key={key}"
+                            "?maxWidthPx=400"
                         ),
                     }
                 )

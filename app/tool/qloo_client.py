@@ -10,7 +10,9 @@
 """
 
 import asyncio
+import math
 import os
+import weakref
 from itertools import combinations
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -18,9 +20,25 @@ import aiohttp
 
 from app.logger import logger
 
-QLOO_BASE = os.getenv("QLOO_API_BASE", "https://hackathon.api.qloo.com")
+DEFAULT_QLOO_BASE = "https://hackathon.api.qloo.com"
+QLOO_BASE = os.getenv("QLOO_API_BASE", DEFAULT_QLOO_BASE)
+QLOO_CONCURRENCY = 5
 TIMEOUT = aiohttp.ClientTimeout(total=15.0)
 MAX_TAKE = 50  # insights 的 take 超过 50 会返回 400（2026-10-03 实测）
+_loop_semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _resolve_base() -> str:
+    return os.getenv("QLOO_API_BASE", DEFAULT_QLOO_BASE).rstrip("/")
+
+
+def _get_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _loop_semaphores.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(QLOO_CONCURRENCY)
+        _loop_semaphores[loop] = sem
+    return sem
 
 # 场馆 tag（2026-10-03 纽约实测有结果；urn:tag:category:place:coffee 返回 0 条，别用）
 VENUE_TAGS = {
@@ -190,6 +208,29 @@ def top_reason(explain: List[Dict], names: Dict[str, str]) -> Optional[Dict]:
     return {"name": name, "share": best.get("score", 0)} if name else None
 
 
+def _format_rating(value: Any) -> str:
+    if value is None or isinstance(value, bool):
+        return ""
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return ""
+    return f"{parsed:.1f}" if math.isfinite(parsed) else ""
+
+
+def _format_cost(value: Any) -> str:
+    if value is None or isinstance(value, bool):
+        return ""
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(parsed):
+        return ""
+    level = int(parsed)
+    return "$" * level if level > 0 else ""
+
+
 def to_poi(entity: Dict[str, Any]) -> Dict[str, Any]:
     """Qloo place 实体 -> 高德 POI 格式（与 google_maps_client 的归一化一致）。
 
@@ -209,8 +250,8 @@ def to_poi(entity: Dict[str, Any]) -> Dict[str, Any]:
         "type": ";".join(tags[:3]),
         "tag": ";".join(tags[:6]),  # 结果卡按 ";" 拆成标签
         "biz_ext": {
-            "rating": f"{float(rating):.1f}" if rating is not None else "",
-            "cost": "$" * int(price_level) if price_level else "",
+            "rating": _format_rating(rating),
+            "cost": _format_cost(price_level),
         },
         "photos": [],
     }
@@ -229,18 +270,23 @@ async def _get(
 
     429 不重试的话，被限流的口味会被当成"搜不到"展示给用户，结果是错的而不只是慢。
     """
+    base_url = _resolve_base()
+    sem = _get_semaphore()
     for delay in (*_RETRY_DELAYS, None):
+        status = None
         try:
-            async with session.get(
-                QLOO_BASE + path, params=params, headers={"X-Api-Key": api_key}
-            ) as resp:
-                if resp.status == 200:
-                    return await resp.json()
+            async with sem:
+                async with session.get(
+                    base_url + path, params=params, headers={"X-Api-Key": api_key}
+                ) as resp:
+                    status = resp.status
+                    if status == 200:
+                        return await resp.json()
         except Exception as e:
             logger.warning(f"Qloo {path} 请求异常: {type(e).__name__}")
             return None
-        if resp.status != 429 or delay is None:
-            logger.warning(f"Qloo {path} 返回 {resp.status}")
+        if status != 429 or delay is None:
+            logger.warning(f"Qloo {path} 返回 {status}")
             return None
         await asyncio.sleep(delay)
     return None
@@ -448,8 +494,8 @@ async def rank_venues(
         return None
 
     pct = {
-        p["name"]: percentiles({cid: s["affinity"] for cid, s in sc.items()})
-        for p, sc in zip(tasted, scores)
+        str(idx): percentiles({cid: s["affinity"] for cid, s in sc.items()})
+        for idx, sc in enumerate(scores)
     }
     order = maximin_order(pct)
     by_id = {c["entity_id"]: c for c in candidates}
@@ -461,14 +507,14 @@ async def rank_venues(
         poi["_taste"] = {
             "rank": rank,
             "pool": len(order),
-            "fair_pct": min(pct[n][cid] for n in pct),
+            "fair_pct": min(pct[k][cid] for k in pct),
             "people": [
                 {
                     "name": p["name"],
-                    "pct": pct[p["name"]][cid],
-                    "because": top_reason(sc[cid]["explain"], item_names),
+                    "pct": pct[str(idx)][cid],
+                    "because": top_reason(sc.get(cid, {}).get("explain", []), item_names),
                 }
-                for p, sc in zip(tasted, scores)
+                for idx, (p, sc) in enumerate(zip(tasted, scores))
             ],
         }
         ranked.append(poi)
@@ -476,6 +522,7 @@ async def rank_venues(
     excluded = [
         {
             **x,
+            "unhappy_person": tasted[int(x["unhappy_person"])]["name"],
             "name": by_id[x["entity_id"]].get("name", ""),
             "unhappy_rank": pct_to_rank(x["unhappy_pct"], len(order)),
         }

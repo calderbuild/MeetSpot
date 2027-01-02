@@ -42,10 +42,15 @@ def test_duplicate_branches_and_multiple_categories_leave_room_for_other_venues(
     assert [p["_score"] for p in ranked] == sorted((p["_score"] for p in ranked), reverse=True)
 
 
-@pytest.mark.parametrize(("lng", "expected"), [(0, 25), (1500 / 85000, 17.9), (1, 5)])
+METERS_PER_DEGREE_EQUATOR = 111194.92664455874
+
+
+@pytest.mark.parametrize(
+    ("lng", "expected"), [(0, 25), (1500 / METERS_PER_DEGREE_EQUATOR, 17.9), (1, 5)]
+)
 def test_distance_decay_is_measured_in_meters(lng, expected):
     [place] = rank_places([{"name": "固定地点", "location": f"{lng},0"}], (0, 0), "", "")
-    assert place["_distance"] == pytest.approx(lng * 85000)
+    assert place["_distance"] == pytest.approx(lng * METERS_PER_DEGREE_EQUATOR, rel=1e-5)
     assert place["_score_breakdown"]["distance"] == expected
 
 
