@@ -31,7 +31,7 @@ def write_result_page(content: str, *, keep_previous: int | None = 50) -> str:
     directory.mkdir(parents=True, exist_ok=True)
     while True:
         stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        final = directory / f"place_recommendation_{stamp}_{uuid4().hex[:8]}.html"
+        final = directory / f"place_recommendation_{stamp}_{uuid4().hex}.html"
         stage = directory / f".{final.name}.tmp"
         try:
             stream = stage.open("x", encoding="utf-8")

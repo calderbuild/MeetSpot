@@ -23,7 +23,7 @@ class PaymentOrder(Base):
     credits = Column(Integer, nullable=False)  # 购买的 credits 数
     status = Column(String(20), nullable=False, default="pending")  # pending/paid/failed/timeout
     pay302_checkout_id = Column(String(128), unique=True, nullable=True, index=True)
-    pay302_payment_order = Column(String(128), nullable=True)
+    pay302_payment_order = Column(String(128), unique=True, nullable=True)
     metadata_json = Column(Text, default="{}")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     paid_at = Column(DateTime(timezone=True), nullable=True)
@@ -49,7 +49,7 @@ class CreditTransaction(Base):
     id = Column(String(36), primary_key=True, default=generate_uuid)
     user_identifier = Column(String(128), nullable=False, index=True)
     amount = Column(Integer, nullable=False)  # 正数=充值，负数=消费
-    order_id = Column(String(36), nullable=True)  # 关联订单（充值时非空）
+    order_id = Column(String(36), unique=True, nullable=True)  # 关联订单（充值时非空）
     description = Column(String(255), default="")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

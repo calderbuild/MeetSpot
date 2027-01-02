@@ -3,7 +3,8 @@
 from datetime import date, datetime
 from typing import Optional
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.payment import (
@@ -12,6 +13,21 @@ from app.models.payment import (
     FreeUsageLog,
     PaymentOrder,
 )
+
+
+class PaymentAmountMismatchError(ValueError):
+    """Raised when webhook payment_amount does not match order.amount_cents."""
+
+
+class DuplicatePaymentOrderError(ValueError):
+    """Raised when pay302_payment_order is already bound to a different order."""
+
+
+def _normalize_payment_order(value: Optional[str]) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
 
 
 # ============ 订单 ============
@@ -67,8 +83,9 @@ async def update_order_status(
         return None
 
     order.status = status
-    if pay302_payment_order:
-        order.pay302_payment_order = pay302_payment_order
+    normalized_po = _normalize_payment_order(pay302_payment_order)
+    if normalized_po is not None:
+        order.pay302_payment_order = normalized_po
     if status == "paid":
         order.paid_at = datetime.utcnow()
     await db.commit()
@@ -88,8 +105,9 @@ async def get_order_by_checkout_id(
 async def mark_order_paid_and_grant_credits(
     db: AsyncSession,
     order_id: str,
-    pay302_payment_order: str = "",
+    pay302_payment_order: Optional[str] = None,
     description: str = "",
+    expected_amount_cents: Optional[int] = None,
 ) -> Optional[PaymentOrder]:
     """支付成功幂等处理：订单置为 paid，并确保 credits 仅充值一次。"""
     manage_tx = not db.in_transaction()
@@ -97,27 +115,73 @@ async def mark_order_paid_and_grant_credits(
     if not order:
         return None
 
+    if expected_amount_cents is not None and (
+        type(expected_amount_cents) is not int
+        or order.amount_cents != expected_amount_cents
+    ):
+        if manage_tx:
+            await db.rollback()
+        raise PaymentAmountMismatchError("payment_amount mismatch")
+
+    normalized_po = _normalize_payment_order(pay302_payment_order)
+    if normalized_po is not None:
+        conflict_stmt = (
+            select(PaymentOrder.id)
+            .where(
+                PaymentOrder.pay302_payment_order == normalized_po,
+                PaymentOrder.id != order.id,
+            )
+            .limit(1)
+        )
+        if (await db.execute(conflict_stmt)).scalar_one_or_none() is not None:
+            if manage_tx:
+                await db.rollback()
+            raise DuplicatePaymentOrderError("pay302_payment_order already used")
+
     if order.status != "paid":
         order.status = "paid"
-        order.pay302_payment_order = pay302_payment_order
+        order.pay302_payment_order = normalized_po
         order.paid_at = datetime.utcnow()
+        try:
+            async with db.begin_nested():
+                await db.flush()
+        except IntegrityError as exc:
+            if manage_tx:
+                await db.rollback()
+            raise DuplicatePaymentOrderError("pay302_payment_order already used") from exc
 
     # 关键幂等保障：同一 order_id 只允许出现一次充值流水
     txn_stmt = select(CreditTransaction.id).where(CreditTransaction.order_id == order.id).limit(1)
     existing_txn = await db.execute(txn_stmt)
     existing_txn_id = existing_txn.scalar_one_or_none()
     if existing_txn_id is None:
-        balance = await _get_or_create_balance_no_commit(db, order.user_identifier)
-        balance.balance += order.credits
-        balance.total_purchased += order.credits
-        db.add(
-            CreditTransaction(
-                user_identifier=order.user_identifier,
-                amount=order.credits,
-                order_id=order.id,
-                description=description or f"购买 {order.credits} credits",
+        await _get_or_create_balance_no_commit(db, order.user_identifier)
+        txn_inserted = False
+        try:
+            async with db.begin_nested():
+                db.add(
+                    CreditTransaction(
+                        user_identifier=order.user_identifier,
+                        amount=order.credits,
+                        order_id=order.id,
+                        description=description or f"购买 {order.credits} credits",
+                    )
+                )
+                await db.flush()
+            txn_inserted = True
+        except IntegrityError:
+            txn_inserted = False
+
+        if txn_inserted:
+            await db.execute(
+                update(CreditBalance)
+                .where(CreditBalance.user_identifier == order.user_identifier)
+                .values(
+                    balance=CreditBalance.balance + order.credits,
+                    total_purchased=CreditBalance.total_purchased + order.credits,
+                )
+                .execution_options(synchronize_session=False)
             )
-        )
 
     if manage_tx:
         await db.commit()
@@ -163,10 +227,18 @@ async def _get_or_create_balance_no_commit(
     if balance:
         return balance
 
-    balance = CreditBalance(user_identifier=user_identifier, balance=0)
-    db.add(balance)
-    await db.flush()
-    return balance
+    try:
+        async with db.begin_nested():
+            balance = CreditBalance(user_identifier=user_identifier, balance=0)
+            db.add(balance)
+            await db.flush()
+        return balance
+    except IntegrityError:
+        result = await db.execute(stmt)
+        existing = result.scalar_one_or_none()
+        if existing is None:
+            raise
+        return existing
 
 
 async def get_or_create_balance(db: AsyncSession, user_identifier: str) -> CreditBalance:
@@ -186,9 +258,6 @@ async def add_credits(
 ) -> CreditBalance:
     """充值 credits（事务：更新余额 + 记录流水）。"""
     balance = await _get_or_create_balance_no_commit(db, user_identifier)
-    balance.balance += amount
-    balance.total_purchased += amount
-
     txn = CreditTransaction(
         user_identifier=user_identifier,
         amount=amount,
@@ -196,6 +265,17 @@ async def add_credits(
         description=description,
     )
     db.add(txn)
+    await db.flush()
+
+    await db.execute(
+        update(CreditBalance)
+        .where(CreditBalance.user_identifier == user_identifier)
+        .values(
+            balance=CreditBalance.balance + amount,
+            total_purchased=CreditBalance.total_purchased + amount,
+        )
+        .execution_options(synchronize_session=False)
+    )
     await db.commit()
     await db.refresh(balance)
     return balance
@@ -208,12 +288,20 @@ async def consume_credit(
     description: str = "Agent 模式推荐",
 ) -> Optional[CreditBalance]:
     """消费 credits。余额不足返回 None。"""
-    balance = await _get_or_create_balance_no_commit(db, user_identifier)
-    if balance.balance < amount:
+    res = await db.execute(
+        update(CreditBalance)
+        .where(
+            CreditBalance.user_identifier == user_identifier,
+            CreditBalance.balance >= amount,
+        )
+        .values(
+            balance=CreditBalance.balance - amount,
+            total_consumed=CreditBalance.total_consumed + amount,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if res.rowcount != 1:
         return None
-
-    balance.balance -= amount
-    balance.total_consumed += amount
 
     txn = CreditTransaction(
         user_identifier=user_identifier,
@@ -222,8 +310,12 @@ async def consume_credit(
     )
     db.add(txn)
     await db.commit()
-    await db.refresh(balance)
-    return balance
+    result = await db.execute(
+        select(CreditBalance)
+        .where(CreditBalance.user_identifier == user_identifier)
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
 
 
 # ============ 免费次数 ============
