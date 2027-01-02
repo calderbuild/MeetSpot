@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt as jose_jwt
+import jwt as pyjwt
 
 import api.index
 from api import quota
@@ -63,7 +63,7 @@ def test_forged_default_jwt_rejected_and_fail_closed_when_sms_enabled(monkeypatc
     monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
     monkeypatch.delenv("ENABLE_SMS_AUTH", raising=False)
 
-    forged = jose_jwt.encode(
+    forged = pyjwt.encode(
         {"sub": "victim-user-1", "phone": "13800138000"},
         "meetspot-dev-secret",
         algorithm=app_jwt.ALGORITHM,

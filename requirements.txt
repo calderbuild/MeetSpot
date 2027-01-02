@@ -12,7 +12,7 @@ sqlalchemy==2.0.47
 greenlet==3.3.2
 aiosqlite==0.22.1
 asyncpg==0.30.0
-python-jose[cryptography]==3.3.0
+PyJWT==2.15.1
 
 # Environment
 python-dotenv==1.2.2

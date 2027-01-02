@@ -7,7 +7,8 @@ from typing import Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.crud import get_user_by_id
@@ -70,7 +71,7 @@ def decode_token(token: str) -> Optional[dict]:
     secret_key = _resolve_secret_key()
     try:
         return jwt.decode(token, secret_key, algorithms=[ALGORITHM])
-    except JWTError:
+    except PyJWTError:
         return None
 
 
