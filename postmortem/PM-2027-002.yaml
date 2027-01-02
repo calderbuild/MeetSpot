@@ -1,0 +1,30 @@
+id: PM-2027-002
+created_at: '2027-01-02T07:05:17.418376+00:00'
+source_commit: 56f5d56
+severity: medium
+title: migrate jwt from python-jose to PyJWT (#118)
+description: 'fix(security): migrate jwt from python-jose to PyJWT (#118)'
+root_cause: See commit body for details
+triggers:
+  files:
+  - app/auth/jwt.py
+  - requirements.txt
+  - tests/test_security_hardening.py
+  functions:
+  - test_forged_default_jwt_rejected_and_fail_closed_when_sms_enabled
+  - decode_token
+  patterns: []
+  keywords: &id001
+  - security
+fix_pattern:
+  approach: migrate jwt from python-jose to PyJWT (#118)
+  key_changes:
+  - migrate jwt from python-jose to PyJWT (#118)
+verification:
+- Review related code changes
+related:
+  files_changed:
+  - app/auth/jwt.py
+  - requirements.txt
+  - tests/test_security_hardening.py
+tags: *id001
