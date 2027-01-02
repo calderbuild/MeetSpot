@@ -1009,4 +1009,4 @@ if __name__ == "__main__":
     import uvicorn
 
     print("🚀 启动 MeetSpot 完整功能服务器...")
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8000, proxy_headers=False)
