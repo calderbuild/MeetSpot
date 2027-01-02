@@ -308,7 +308,7 @@ def _render_how_it_works(request: Request, lang: str):
                     "text": t.get("how.step5_desc", ""),
                 },
             ],
-            "tools": ["MeetSpot AI Agent", "AMap API", "GPT-4o"],
+            "tools": ["MeetSpot AI Agent", "AMap API", "DeepSeek & Gemini"],
             "supplies": [
                 t.get("how.step1_title", "Participant addresses"),
                 t.get("how.step2_title", "Venue type"),
@@ -636,7 +636,7 @@ async def llms_txt():
     """LLMs.txt -- emerging standard for AI discoverability."""
     content = f"""# MeetSpot
 
-> MeetSpot is a free AI-powered meeting point finder that uses spherical geometry (Haversine formula) to calculate the mathematically fairest midpoint for 2-10 people, then ranks nearby venues using a 100-point scoring algorithm across 350+ cities in China.
+> MeetSpot is an AI-powered meeting point finder (daily free trial, optional credits) that uses spherical geometry (Haversine formula) to calculate the mathematically fairest midpoint for 2-10 people, then ranks nearby venues using a 100-point scoring algorithm across 350+ cities in China.
 
 ## Key Pages
 
@@ -658,11 +658,11 @@ async def llms_txt():
 ## Technical Details
 
 - Algorithm: Haversine (spherical trigonometry) for midpoint, not simple coordinate averaging
-- Scoring: GPT-4o multi-dimensional venue evaluation when Agent mode is enabled
+- Scoring: DeepSeek & Gemini multi-dimensional venue evaluation when Agent mode is enabled
 - Data: Amap (Gaode Map) POI database, 30M+ points of interest
 - Coverage: 350+ cities in China, 12 venue theme categories
 - Brand knowledge: 50+ brand profiles (Starbucks, Haidilao, etc.) with feature scores
-- University aliases: 60+ Chinese university abbreviation mappings
+- University aliases: built-in mappings for common Chinese university abbreviations
 
 ## API
 

@@ -1,5 +1,7 @@
 """Bilingual customer chat and preset questions."""
 
+from contextlib import asynccontextmanager
+import inspect
 import logging
 import os
 import time
@@ -13,14 +15,10 @@ from api import quota
 from api.limiter import limiter
 from app.i18n import detect_language, t as _t
 
-logger = logging.getLogger(__name__)
-
-MAX_MESSAGE_LENGTH = 500
-MAX_HISTORY_TURNS = 6
-MAX_CHAT_TOKENS = 500
-ALLOWED_HISTORY_ROLES = frozenset({"user", "assistant"})
-AI_CHAT_DAILY_LIMIT = int(os.getenv("AI_CHAT_DAILY_LIMIT", "30"))
-_daily_chat_usage: Dict[Tuple[str, str], int] = {}
+try:
+    from app.logger import logger
+except ImportError:
+    logger = logging.getLogger("meetspot.chat")
 
 try:
     from app.llm import apply_gemini_compat_params
@@ -29,12 +27,38 @@ except ImportError:
 
 llm_available = apply_gemini_compat_params is not None
 router = APIRouter()
+CHAT_TIMEOUT_SECONDS = 20.0
+MAX_MESSAGE_LENGTH = 500
+MAX_HISTORY_TURNS = 6
+MAX_CHAT_TOKENS = 500
+ALLOWED_HISTORY_ROLES = frozenset({"user", "assistant"})
+AI_CHAT_DAILY_LIMIT = int(os.getenv("AI_CHAT_DAILY_LIMIT", "30"))
+_daily_chat_usage: Dict[Tuple[str, str], int] = {}
 
 
 class AIChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=MAX_MESSAGE_LENGTH)
-    conversation_history: Optional[List[dict]] = []
-    lang: Optional[str] = ""
+    conversation_history: Optional[List[dict]] = Field(default_factory=list)
+    lang: Optional[str] = Field(default="", max_length=10)
+
+
+@asynccontextmanager
+async def _open_llm_client(client_cls, api_key: str, base_url: str, timeout: float):
+    # Legacy mocks in tests/test_llm_gemini_compat.py and tests/test_security_hardening.py
+    # omit `timeout` and async context methods.
+    params = inspect.signature(client_cls).parameters
+    accepts_timeout = "timeout" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+    kwargs = {"api_key": api_key, "base_url": base_url}
+    if accepts_timeout:
+        kwargs["timeout"] = timeout
+    client = client_cls(**kwargs)
+    if hasattr(client, "__aenter__") and hasattr(client, "__aexit__"):
+        async with client as managed:
+            yield managed
+    else:
+        yield client
 
 
 def _sanitize_history(history: Optional[List[dict]]) -> List[dict[str, str]]:
@@ -85,21 +109,21 @@ MeetSpot不是简单的搜索工具，而是一个完整的AI Agent：
 
 ## 技术特点
 1. **球面几何算法**：使用Haversine公式计算地球曲面真实中点，比平面算法精确15-20%
-2. **GPT-4o智能评分**：AI对候选场所进行多维度评分（距离、评分、停车、环境、交通便利度）
-3. **5步透明推理**：解析地址 -> 计算中点 -> 搜索周边 -> GPT-4o评分 -> 生成推荐
+2. **AI 智能评分**：结合 DeepSeek 与 Gemini 模型对候选场所进行多维度评分（距离、评分、停车、环境、交通便利度）
+3. **5步透明推理**：解析地址 -> 计算中点 -> 搜索周边 -> AI 智能评分 -> 生成推荐
 4. **可解释AI**：用户可以看到Agent每一步是怎么"思考"的，完全透明
 
 ## 产品能力
 - **覆盖范围**：350+城市，基于高德地图数据
 - **场景类型**：12种主题（咖啡馆、餐厅、图书馆、KTV、健身房、密室逃脱等）
-- **智能识别**：60+高校简称预置，"北大"自动识别为"北京市海淀区北京大学"
+- **智能识别**：内置 10 个常见高校简称预置，"北大"自动识别为"北京市海淀区北京大学"
 - **参与人数**：支持2-10人，满足团队与家人聚会需求
 
 ## 响应时间
 - 单场景推荐：5-8秒
 - 双场景推荐：8-12秒
 - Agent复杂模式：15-30秒
-（包含完整流程：地理编码、POI搜索、GPT-4o智能评分、交通建议）
+（包含完整流程：地理编码、POI搜索、AI 智能评分、交通建议）
 
 ## 使用方法
 1. 输入2个以上参与者地点（支持地址、地标、简称如"北大"）
@@ -111,12 +135,12 @@ MeetSpot不是简单的搜索工具，而是一个完整的AI Agent：
 - **和高德有什么区别？** 高德搜"我附近"，MeetSpot搜"我们中间"，是高德/百度都没有的功能
 - **支持哪些城市？** 350+城市，覆盖全国主要城市
 - **推荐速度如何？** 单场景5-8秒，双场景8-12秒，复杂Agent模式15-30秒
-- **是否收费？** 完全免费，无需注册，直接使用
+- **是否收费？** 每日提供免费体验次数，超出后可按需购买额度
 
 ## 回答规范
 - 用友好、专业的语气回答问题
 - 强调MeetSpot是AI Agent，不是简单搜索工具
-- 突出"公平"、"透明可解释"、"GPT-4o智能评分"等核心价值
+- 突出"公平"、"透明可解释"、"AI 智能评分"等核心价值
 - 回答简洁明了，使用中文
 - 如果用户问无关问题，礼貌引导了解产品功能"""
 
@@ -129,14 +153,14 @@ MeetSpot is not a simple search tool — it's a complete AI Agent:
 
 ## Technical Highlights
 1. **Spherical Geometry**: Uses Haversine formula for true surface midpoint calculation, 15-20% more accurate than planar algorithms
-2. **GPT-4o Smart Scoring**: AI evaluates venues across multiple dimensions (distance, rating, parking, ambiance, transit)
-3. **5-Step Transparent Reasoning**: Parse addresses → Calculate midpoint → Search nearby → GPT-4o scoring → Generate recommendations
+2. **AI Smart Scoring**: DeepSeek and Gemini models evaluate venues across multiple dimensions (distance, rating, parking, ambiance, transit)
+3. **5-Step Transparent Reasoning**: Parse addresses -> Calculate midpoint -> Search nearby -> AI scoring -> Generate recommendations
 4. **Explainable AI**: Users can see how the Agent "thinks" at every step — fully transparent
 
 ## Capabilities
 - **Coverage**: 350+ cities across China, powered by Amap data
 - **Venue Types**: 12 themes (cafes, restaurants, libraries, KTV, gyms, escape rooms, etc.)
-- **Smart Recognition**: 60+ university abbreviations pre-loaded
+- **Smart Recognition**: 10 built-in Chinese university abbreviations pre-loaded
 - **Group Size**: 2-10 participants
 
 ## Response Times
@@ -153,7 +177,7 @@ MeetSpot is not a simple search tool — it's a complete AI Agent:
 ## Response Guidelines
 - Use friendly, professional tone
 - Emphasize MeetSpot is an AI Agent, not a simple search tool
-- Highlight "fairness," "transparent explainability," and "GPT-4o smart scoring"
+- Highlight "fairness," "transparent explainability," and "AI smart scoring"
 - Keep answers concise and clear, respond in English
 - If users ask unrelated questions, politely guide them to explore the product"""
 
@@ -179,6 +203,7 @@ PRESET_QUESTIONS_EN = [
     },
     {"id": 6, "question": "Is it free to use?", "category": "Other"},
 ]
+
 
 @router.get("/api/ai_chat/preset_questions")
 async def get_preset_questions(raw_request: Request):
@@ -209,7 +234,7 @@ async def ai_chat(request: Request, payload: AIChatRequest):
 
     try:
         if not llm_available:
-            print("LLM module unavailable, using fallback")
+            logger.info("ai_chat_fallback reason=llm_unavailable")
             return {
                 "success": True,
                 "response": _t("api.chat.fallback", lang),
@@ -237,7 +262,7 @@ async def ai_chat(request: Request, payload: AIChatRequest):
             providers.append((llm_api_key, llm_api_base, llm_model))
 
         if not providers:
-            print("LLM_API_KEY / GEMINI_API_KEY not configured")
+            logger.warning("ai_chat_fallback reason=no_provider_key")
             return {
                 "success": True,
                 "response": _t("api.chat.configuring", lang),
@@ -258,7 +283,6 @@ async def ai_chat(request: Request, payload: AIChatRequest):
         last_err = None
         for idx, (p_key, p_base, p_model) in enumerate(providers):
             try:
-                client = AsyncOpenAI(api_key=p_key, base_url=p_base)
                 req_kwargs = apply_gemini_compat_params(
                     {
                         "model": p_model,
@@ -269,8 +293,16 @@ async def ai_chat(request: Request, payload: AIChatRequest):
                     p_base,
                     p_model,
                 )
-                print(f"[AI Chat] calling LLM ({p_model}), messages: {len(messages)}")
-                response = await client.chat.completions.create(**req_kwargs)
+                logger.info(
+                    f"ai_chat_llm_call model={p_model} message_count={len(messages)}"
+                )
+                async with _open_llm_client(
+                    AsyncOpenAI,
+                    api_key=p_key,
+                    base_url=p_base,
+                    timeout=CHAT_TIMEOUT_SECONDS,
+                ) as client:
+                    response = await client.chat.completions.create(**req_kwargs)
                 choice = response.choices[0] if response.choices else None
                 content = choice.message.content if choice and choice.message else None
                 if not content:
@@ -285,16 +317,19 @@ async def ai_chat(request: Request, payload: AIChatRequest):
             except Exception as provider_err:
                 last_err = provider_err
                 if idx + 1 < len(providers):
-                    print(
-                        f"[AI Chat] provider {p_model} failed ({type(provider_err).__name__}), "
-                        f"falling back to {providers[idx + 1][2]}"
+                    logger.warning(
+                        f"ai_chat_provider_fallback failed_model={p_model} "
+                        f"error_type={type(provider_err).__name__} "
+                        f"next_model={providers[idx + 1][2]}"
                     )
                     continue
                 raise last_err
 
         processing_time = time.time() - start_time
 
-        print(f"[AI Chat] response generated, time: {processing_time:.2f}s")
+        logger.info(
+            f"ai_chat_completed processing_time_ms={int(processing_time * 1000)}"
+        )
 
         return {
             "success": True,
@@ -305,8 +340,8 @@ async def ai_chat(request: Request, payload: AIChatRequest):
 
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("[AI Chat] unexpected error")
+    except Exception as e:
+        logger.error(f"ai_chat_failed error_type={type(e).__name__}")
         return {
             "success": False,
             "response": _t("api.chat.error", lang),

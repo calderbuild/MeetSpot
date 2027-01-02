@@ -38,10 +38,25 @@ def geographic_center(
 
         return (math.degrees(lng3), math.degrees(lat3))
 
-    # 对于多个点，使用简单平均（可以进一步优化）
-    avg_lng = sum(lng for lng, _ in coordinates) / len(coordinates)
-    avg_lat = sum(lat for _, lat in coordinates) / len(coordinates)
-    return (avg_lng, avg_lat)
+    # 对于多个点，使用 3D 单位向量球面质心，避免跨越日期变更线或高纬度时失真
+    x = y = z = 0.0
+    for lng, lat in coordinates:
+        lat_rad = math.radians(lat)
+        lng_rad = math.radians(lng)
+        cos_lat = math.cos(lat_rad)
+        x += cos_lat * math.cos(lng_rad)
+        y += cos_lat * math.sin(lng_rad)
+        z += math.sin(lat_rad)
+    n = len(coordinates)
+    x /= n
+    y /= n
+    z /= n
+    if math.hypot(x, y, z) < 1e-12:
+        avg_lng = sum(lng for lng, _ in coordinates) / n
+        avg_lat = sum(lat for _, lat in coordinates) / n
+        return (avg_lng, avg_lat)
+    hyp = math.hypot(x, y)
+    return (math.degrees(math.atan2(y, x)), math.degrees(math.atan2(z, hyp)))
 
 
 def candidate_grid(
@@ -76,11 +91,19 @@ def candidate_grid(
     return candidates
 
 
+EARTH_RADIUS_METERS = 6371000.0
+
+
 def distance_meters(
     point1: Tuple[float, float], point2: Tuple[float, float]
 ) -> float:
-    lng1, lat1 = point1
-    lng2, lat2 = point2
-    x = (lng2 - lng1) * 85000
-    y = (lat2 - lat1) * 111000
-    return math.sqrt(x * x + y * y)
+    lng1, lat1 = math.radians(point1[0]), math.radians(point1[1])
+    lng2, lat2 = math.radians(point2[0]), math.radians(point2[1])
+    dlat = lat2 - lat1
+    dlng = lng2 - lng1
+    a = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin(dlng / 2) ** 2
+    )
+    c = 2 * math.asin(min(1.0, math.sqrt(a)))
+    return EARTH_RADIUS_METERS * c

@@ -108,7 +108,7 @@ def test_docs_openapi_docs_static_and_arbitrary_workspace_return_404(tmp_path, m
     assert "text/html" in ok.headers["content-type"]
 
 
-def test_client_ip_ignores_spoofed_leftmost_xff_and_prefers_cf_connecting_ip():
+def test_client_ip_ignores_spoofed_leftmost_xff_and_prefers_cf_connecting_ip(monkeypatch):
     class _Client:
         host = "10.0.0.5"
 
@@ -117,11 +117,19 @@ def test_client_ip_ignores_spoofed_leftmost_xff_and_prefers_cf_connecting_ip():
             self.headers = headers
             self.client = _Client()
 
-    # Spoofed leftmost X-Forwarded-For must NOT override rightmost proxy-appended IP
+    # Default TRUSTED_PROXY_HOPS=0 ignores X-Forwarded-For to block direct spoofing.
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
+    assert quota.client_ip(_Req({"x-forwarded-for": "1.2.3.4, 203.0.113.9"})) == "10.0.0.5"
+
+    # With TRUSTED_PROXY_HOPS=1 explicitly enabled, spoofed leftmost XFF is ignored.
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
     assert quota.client_ip(_Req({"x-forwarded-for": "1.2.3.4, 203.0.113.9"})) == "203.0.113.9"
     assert quota.client_ip(_Req({"x-forwarded-for": "9.9.9.9, 203.0.113.9"})) == "203.0.113.9"
 
-    # CF-Connecting-IP takes precedence when present
+    # CF-Connecting-IP takes precedence only behind Render/Railway and when valid IP.
+    monkeypatch.setenv("RENDER", "true")
     assert (
         quota.client_ip(
             _Req({"cf-connecting-ip": "198.51.100.7", "x-forwarded-for": "1.2.3.4, 203.0.113.9"})
@@ -238,6 +246,7 @@ def test_ai_chat_does_not_leak_raw_exception(monkeypatch):
 def test_recommend_and_agent_routes_enforce_quota_and_judging_exempt_removed(monkeypatch):
     assert not hasattr(api.index, "_judging_exempt")
     monkeypatch.setattr(quota, "FREE_DAILY_LIMIT", 1)
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
 
     class _FakeSession:
         async def __aenter__(self):

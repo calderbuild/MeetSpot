@@ -50,7 +50,8 @@ def main():
             port=port,
             reload=not is_production,  # Disable reload in production
             log_level="info",
-            access_log=True
+            access_log=True,
+            proxy_headers=False,
         )
         
     except ImportError as e:

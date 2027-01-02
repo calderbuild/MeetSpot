@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.crud import get_user_by_id
 from app.db.database import get_db
 
+
+MIN_SECRET_KEY_BYTES = 32
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "7"))
 _EPHEMERAL_SECRET = secrets.token_urlsafe(32)
@@ -20,34 +22,55 @@ _EPHEMERAL_SECRET = secrets.token_urlsafe(32)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def _sms_auth_enabled() -> bool:
+    return os.getenv("ENABLE_SMS_AUTH", "false").strip().lower() == "true"
+
+
+def _validate_secret_length(secret: str) -> str:
+    if len(secret.encode("utf-8")) < MIN_SECRET_KEY_BYTES:
+        raise RuntimeError(
+            f"JWT_SECRET_KEY must be set to at least {MIN_SECRET_KEY_BYTES} bytes"
+        )
+    return secret
+
+
 def _resolve_secret_key() -> str:
-    """解析 JWT 签名密钥：开启短信认证时强制配置 JWT_SECRET_KEY，否则使用进程级随机密钥。"""
+    """解析 JWT 签名密钥：开启短信认证或显式配置时强制 >=32 字节，否则使用进程级随机密钥拒绝伪造令牌。"""
     env_secret = os.getenv("JWT_SECRET_KEY", "").strip()
     if env_secret:
-        return env_secret
-    if os.getenv("ENABLE_SMS_AUTH", "false").strip().lower() == "true":
+        return _validate_secret_length(env_secret)
+    if _sms_auth_enabled():
         raise RuntimeError(
-            "JWT_SECRET_KEY must be configured when ENABLE_SMS_AUTH=true"
+            f"JWT_SECRET_KEY must be configured (at least {MIN_SECRET_KEY_BYTES} bytes) when ENABLE_SMS_AUTH=true"
         )
     return _EPHEMERAL_SECRET
 
 
-SECRET_KEY = _resolve_secret_key()
+def _get_signing_secret_key() -> str:
+    """签发令牌时必须显式提供 >=32 字节的 JWT_SECRET_KEY（始终 fail closed）。"""
+    env_secret = os.getenv("JWT_SECRET_KEY", "").strip()
+    if not env_secret:
+        raise RuntimeError(
+            f"JWT_SECRET_KEY must be set to at least {MIN_SECRET_KEY_BYTES} bytes"
+        )
+    return _validate_secret_length(env_secret)
 
 
 def create_access_token(data: dict) -> str:
     """生成带过期时间的JWT。"""
+    secret_key = _get_signing_secret_key()
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
     to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, _resolve_secret_key(), algorithm=ALGORITHM)
+    return jwt.encode(to_encode, secret_key, algorithm=ALGORITHM)
 
 
 def decode_token(token: str) -> Optional[dict]:
-    """解码并验证JWT。"""
+    """解码并验证JWT；开启短信认证时密钥缺失/过短会 fail closed 抛出 RuntimeError。"""
+    secret_key = _resolve_secret_key()
     try:
-        return jwt.decode(token, _resolve_secret_key(), algorithms=[ALGORITHM])
-    except (JWTError, RuntimeError):
+        return jwt.decode(token, secret_key, algorithms=[ALGORITHM])
+    except JWTError:
         return None
 
 

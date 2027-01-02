@@ -11,6 +11,6 @@
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
-    "electron": "^44.5.1"
+    "electron": "^44.9.1"
   }
 }

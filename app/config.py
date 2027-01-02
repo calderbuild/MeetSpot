@@ -6,6 +6,16 @@ from typing import Dict, Optional
 from pydantic import BaseModel, Field
 
 
+def _unset_placeholder(value: Optional[str]) -> str:
+    """Treat empty strings and YOUR_* template placeholders as unset."""
+    if not value:
+        return ""
+    stripped = str(value).strip()
+    if stripped.upper().startswith("YOUR_"):
+        return ""
+    return stripped
+
+
 def get_project_root() -> Path:
     """Get the project root directory"""
     return Path(__file__).resolve().parent.parent
@@ -147,16 +157,16 @@ class Config:
         # 从环境变量读取敏感信息
         import os
 
-        gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        gemini_api_key = _unset_placeholder(os.getenv("GEMINI_API_KEY", ""))
         gemini_model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
         llm_api_key = (
-            os.getenv("LLM_API_KEY", "").strip()
-            or os.getenv("OPENAI_API_KEY", "").strip()
+            _unset_placeholder(os.getenv("LLM_API_KEY", ""))
+            or _unset_placeholder(os.getenv("OPENAI_API_KEY", ""))
         )
-        amap_api_key = os.getenv("AMAP_API_KEY", "")
-        amap_js_api_key = os.getenv("AMAP_JS_API_KEY", "")
-        amap_security_js_code = os.getenv("AMAP_SECURITY_JS_CODE", "")
-        google_maps_api_key = os.getenv("GOOGLE_MAPS_API_KEY", "")
+        amap_api_key = _unset_placeholder(os.getenv("AMAP_API_KEY", ""))
+        amap_js_api_key = _unset_placeholder(os.getenv("AMAP_JS_API_KEY", ""))
+        amap_security_js_code = _unset_placeholder(os.getenv("AMAP_SECURITY_JS_CODE", ""))
+        google_maps_api_key = _unset_placeholder(os.getenv("GOOGLE_MAPS_API_KEY", ""))
         # 环境变量优先，其次 config.toml，默认 DeepSeek
         llm_base_url = (
             os.getenv("LLM_API_BASE", "").strip()
@@ -210,17 +220,17 @@ class Config:
         amap_config = raw_config.get("amap", {})
         amap_settings = None
         # 优先使用环境变量中的 AMAP_API_KEY
-        amap_key = amap_api_key or (amap_config or {}).get("api_key")
+        amap_key = amap_api_key or _unset_placeholder((amap_config or {}).get("api_key"))
         if amap_key:
             amap_settings = AMapSettings(
                 api_key=amap_key,
                 js_api_key=(
                     amap_js_api_key
-                    or amap_config.get("js_api_key", "")
-                    or amap_config.get("web_api_key", "")
+                    or _unset_placeholder(amap_config.get("js_api_key", ""))
+                    or _unset_placeholder(amap_config.get("web_api_key", ""))
                 ),
                 security_js_code=amap_security_js_code
-                or amap_config.get("security_js_code", ""),
+                or _unset_placeholder(amap_config.get("security_js_code", "")),
             )
 
         # 处理 Google Maps API 配置（国际场景）
@@ -228,7 +238,9 @@ class Config:
             "google_maps", {}
         )
         google_settings = None
-        resolved_google_key = google_maps_api_key or google_config.get("api_key", "")
+        resolved_google_key = google_maps_api_key or _unset_placeholder(
+            google_config.get("api_key", "")
+        )
         if resolved_google_key:
             google_settings = GoogleMapsSettings(api_key=resolved_google_key)
 

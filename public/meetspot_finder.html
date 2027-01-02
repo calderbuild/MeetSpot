@@ -6,7 +6,7 @@
     <title>MeetSpot (聚点) - 智能会面点推荐</title>
     <meta
       name="description"
-      content="输入 2-10 个地址，5 秒计算最公平的聚会中点，AI 推荐附近高评分咖啡馆、餐厅、图书馆等场所。覆盖 350+ 城市，免费使用无需注册。"
+      content="输入 2-10 个地址，5 秒计算最公平的聚会中点，AI 推荐附近高评分咖啡馆、餐厅、图书馆等场所。覆盖 350+ 城市，每日免费试用，按需增购额度，无需注册。"
     />
     <link
       rel="canonical"
@@ -66,7 +66,7 @@
         "applicationCategory": "UtilitiesApplication",
         "applicationSubCategory": "Meeting Point Calculator",
         "operatingSystem": "Web",
-        "isAccessibleForFree": true,
+        "isAccessibleForFree": false,
         "inLanguage": ["zh-CN", "en"],
         "offers": {
           "@type": "AggregateOffer",
@@ -80,7 +80,7 @@
           "AI venue scoring (100-point scale)",
           "350+ Chinese cities coverage",
           "2-10 participant support",
-          "60+ university abbreviation mapping",
+          "Common Chinese university abbreviation mapping",
           "12 venue theme categories"
         ],
         "author": {
@@ -100,7 +100,7 @@
             "name": "What is MeetSpot?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "MeetSpot is a free AI-powered meeting point finder that uses spherical geometry (Haversine formula) to calculate the mathematically fairest midpoint for 2-10 people, then ranks nearby venues using GPT-4o scoring across distance, rating, ambiance, and parking -- covering 350+ cities in China."
+              "text": "MeetSpot is an AI-powered meeting point finder (daily free trial, optional credits) that uses spherical geometry (Haversine formula) to calculate the mathematically fairest midpoint for 2-10 people, then ranks nearby venues using DeepSeek & Gemini AI scoring across distance, rating, ambiance, and parking -- covering 350+ cities in China."
             }
           },
           {
@@ -2852,12 +2852,12 @@
             data-i18n="finder.submit_hint"
             style="
               text-align: center;
-              color: #94a3b8;
+              color: #64748b;
               font-size: 0.85rem;
               margin-top: 10px;
             "
           >
-            平均 6 秒出结果 · 地址不会被存储
+            平均 6 秒出结果 · 结果页仅作临时分享，24 小时后自动清理
           </p>
         </form>
 
@@ -3824,7 +3824,19 @@
                 }
               });
               setTimeout(() => {
-                window.location.href = result.html_url;
+                if (
+                  typeof result.html_url === "string" &&
+                  result.html_url.startsWith("/") &&
+                  !result.html_url.startsWith("//") &&
+                  !result.html_url.startsWith("/\\")
+                ) {
+                  window.location.href = result.html_url;
+                } else {
+                  showError(
+                    _t("finder.error_request"),
+                    _currentLang === "en" ? "Invalid result URL" : "结果链接无效",
+                  );
+                }
               }, 800);
             } else if (result.success && !result.html_url) {
               showWarning(
@@ -4078,12 +4090,28 @@
 
           const data = await resp.json();
           if (data.checkout_url) {
+            let parsedCheckoutUrl;
+            try {
+              parsedCheckoutUrl = new URL(data.checkout_url);
+            } catch {
+              parsedCheckoutUrl = null;
+            }
+            if (
+              !parsedCheckoutUrl ||
+              parsedCheckoutUrl.protocol !== "https:"
+            ) {
+              throw new Error(
+                _currentLang === "en"
+                  ? "Invalid checkout URL"
+                  : "支付链接无效",
+              );
+            }
             // Save checkout_id for callback verification
             localStorage.setItem(
               "meetspot_checkout_id",
               data.checkout_id || "",
             );
-            window.location.href = data.checkout_url;
+            window.location.href = parsedCheckoutUrl.href;
           } else {
             throw new Error(
               _currentLang === "en"
@@ -4105,8 +4133,15 @@
 
         if (paymentResult !== "success" || !checkoutId) return;
 
-        // Clean URL immediately
-        history.replaceState(null, "", window.location.pathname);
+        // Clean payment query params immediately after capturing them
+        params.delete("payment");
+        params.delete("checkout_id");
+        const cleanQuery = params.toString();
+        history.replaceState(
+          null,
+          "",
+          window.location.pathname + (cleanQuery ? `?${cleanQuery}` : ""),
+        );
 
         showInfo(
           _currentLang === "en" ? "Confirming payment..." : "支付确认中...",
@@ -4122,7 +4157,9 @@
         const poll = async () => {
           attempts++;
           try {
-            const resp = await fetch(`/api/payment/status/${checkoutId}`);
+            const resp = await fetch(
+              `/api/payment/status/${encodeURIComponent(checkoutId)}`,
+            );
             if (!resp.ok)
               throw new Error(
                 _currentLang === "en" ? "Query failed" : "查询失败",
@@ -4145,6 +4182,17 @@
                 _currentLang === "en"
                   ? "If charged, please refresh later"
                   : "如已扣款请稍后刷新页面",
+              );
+              localStorage.removeItem("meetspot_checkout_id");
+              return;
+            }
+
+            if (data.status === "timeout") {
+              showWarning(
+                _currentLang === "en" ? "Confirmation Timeout" : "支付确认超时",
+                _currentLang === "en"
+                  ? "If charged, please refresh later to check balance"
+                  : "如已扣款请稍后刷新页面查看余额",
               );
               localStorage.removeItem("meetspot_checkout_id");
               return;

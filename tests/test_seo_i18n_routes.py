@@ -64,3 +64,38 @@ def test_social_preview_image_is_served_for_home_and_result_pages(monkeypatch):
         response = client.get(urlsplit(url).path)
         assert response.status_code == 200
         assert response.headers["content-type"] == "image/jpeg"
+
+
+def test_owned_copy_files_contain_no_stale_marketing_claims():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    files = [
+        "locales/en.json",
+        "locales/zh.json",
+        "api/routers/seo_pages.py",
+        "public/meetspot_finder.html",
+        "templates/pages/about.html",
+        "templates/pages/home.html",
+        "README.md",
+        "README_ZH.md",
+    ]
+    forbidden = (
+        "gpt-4o",
+        "completely free",
+        "完全免费",
+        "not stored",
+        "不会被存储",
+        "60+ university",
+        "60+ 高校",
+        "60+高校",
+        "60+ 大学",
+        "60+ smart mappings",
+        "60+ 智能映射",
+        ">60+<",
+        "'pku'",
+    )
+    for rel in files:
+        content = (root / rel).read_text(encoding="utf-8").lower()
+        for phrase in forbidden:
+            assert phrase not in content, f"stale claim {phrase!r} found in {rel}"

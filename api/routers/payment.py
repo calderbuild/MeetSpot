@@ -4,8 +4,10 @@
 API 文档: https://302ai.apifox.cn/376945253e0
 """
 
-import logging
+import json
 import os
+import urllib.parse
+from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -14,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api import quota
 from app.db import payment_crud
 from app.db.database import get_db
+from app.logger import logger
 from app.models.payment import (
     BalanceResponse,
     CreateOrderRequest,
@@ -22,7 +25,6 @@ from app.models.payment import (
 )
 from app.payment.signature import SignatureValidator
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/payment", tags=["payment"])
 
 # 环境变量
@@ -39,6 +41,26 @@ _PAY_STATUS_MAP = {
     -1: "failed",    # 失败
     -2: "timeout",   # 超时
 }
+
+
+def _get_public_base_url() -> Optional[str]:
+    """Return validated PUBLIC_BASE_URL origin (scheme://netloc) or None."""
+    raw = os.getenv("PUBLIC_BASE_URL", "").strip()
+    if not raw or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return None
+    parsed = urllib.parse.urlparse(raw)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in ("", "/")
+    ):
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def _get_validator() -> SignatureValidator:
@@ -81,7 +103,7 @@ async def create_order(
     )
 
     # 构建 302 API 请求参数（字段名对齐官方 API 文档 2026-03）
-    base_url = str(request.base_url).rstrip("/")
+    base_url = _get_public_base_url() or str(request.base_url).rstrip("/")
     pay_params = {
         "app_id": PAY302_APP_ID,
         "secret": PAY302_SECRET,
@@ -100,14 +122,17 @@ async def create_order(
             resp = await client.post(PAY302_API_URL, json=pay_params)
             resp.raise_for_status()
             resp_json = resp.json()
-    except httpx.HTTPError:
-        logger.exception("Payment gateway HTTP error")
-        raise HTTPException(status_code=502, detail="支付网关请求失败")
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning(f"payment_create_failed: {type(e).__name__}")
+        raise HTTPException(status_code=502, detail="支付网关错误")
 
-    if resp_json.get("code") != 0:
-        raise HTTPException(status_code=502, detail=resp_json.get("msg", "302 API 错误"))
+    if not isinstance(resp_json, dict) or resp_json.get("code") != 0:
+        code = resp_json.get("code") if isinstance(resp_json, dict) else "non_dict"
+        logger.warning(f"payment_create_rejected: code={code}")
+        raise HTTPException(status_code=502, detail="支付网关返回错误")
 
-    data = resp_json.get("data", {})
+    raw_data = resp_json.get("data")
+    data = raw_data if isinstance(raw_data, dict) else {}
     checkout_id = data.get("id", "")
     checkout_url = data.get("checkout_url", "")
 
@@ -146,15 +171,27 @@ async def payment_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     """
     validator = _get_validator()
 
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        raise HTTPException(status_code=400, detail="无效的 JSON 请求体")
+
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
 
     # 验证 app_id
     if body.get("app_id") != PAY302_APP_ID:
         raise HTTPException(status_code=403, detail="app_id 不匹配")
 
     # 提取签名（body 或 header 中都可能有）
-    received_signature = body.get("signature", "") or request.headers.get("302_signature", "")
-    if not received_signature:
+    body_signature = body.get("signature")
+    if "signature" in body and body_signature not in (None, ""):
+        if not isinstance(body_signature, str):
+            raise HTTPException(status_code=400, detail="签名格式无效")
+        received_signature = body_signature
+    else:
+        received_signature = request.headers.get("302_signature", "")
+    if not isinstance(received_signature, str) or not received_signature:
         raise HTTPException(status_code=400, detail="缺少签名")
 
     if not validator.validate(body, received_signature):
@@ -162,24 +199,42 @@ async def payment_webhook(request: Request, db: AsyncSession = Depends(get_db)):
 
     # 提取支付信息
     payment_status_code = body.get("payment_status", 0)
-    pay302_payment_order = body.get("payment_order", "")
+    if type(payment_status_code) is not int:
+        raise HTTPException(status_code=400, detail="payment_status 格式无效")
+
+    raw_payment_order = body.get("payment_order")
+    if raw_payment_order is not None and not isinstance(raw_payment_order, str):
+        raise HTTPException(status_code=400, detail="payment_order 格式无效")
+    pay302_payment_order = (
+        raw_payment_order.strip() or None if isinstance(raw_payment_order, str) else None
+    )
+
     # 302 API 使用 metadata 字段，兼容旧版 extra
     meta = body.get("metadata") or body.get("extra") or {}
     order_id = meta.get("order_id", "") if isinstance(meta, dict) else ""
 
-    if not order_id:
+    if not isinstance(order_id, str) or not order_id:
         raise HTTPException(status_code=400, detail="缺少 order_id")
 
     status_str = _PAY_STATUS_MAP.get(payment_status_code, "failed")
 
     if status_str == "paid":
+        payment_amount = body.get("payment_amount")
+        if type(payment_amount) is not int or payment_amount < 0:
+            raise HTTPException(status_code=400, detail="payment_amount 无效")
         # 事务+行锁+流水幂等检查，避免并发回调重复加币
-        order = await payment_crud.mark_order_paid_and_grant_credits(
-            db=db,
-            order_id=order_id,
-            pay302_payment_order=pay302_payment_order,
-            description="302 webhook 支付成功入账",
-        )
+        try:
+            order = await payment_crud.mark_order_paid_and_grant_credits(
+                db=db,
+                order_id=order_id,
+                pay302_payment_order=pay302_payment_order,
+                description="302 webhook 支付成功入账",
+                expected_amount_cents=payment_amount,
+            )
+        except payment_crud.PaymentAmountMismatchError:
+            raise HTTPException(status_code=400, detail="支付金额不匹配")
+        except payment_crud.DuplicatePaymentOrderError:
+            raise HTTPException(status_code=409, detail="payment_order 已被其他订单使用")
         if not order:
             raise HTTPException(status_code=404, detail="订单不存在")
     else:
@@ -208,8 +263,10 @@ async def payment_success(request: Request):
     from fastapi.responses import RedirectResponse
 
     checkout_id = request.query_params.get("checkout_id", "")
-    base_url = str(request.base_url).rstrip("/")
-    redirect_url = f"{base_url}/public/meetspot_finder.html?payment=success&checkout_id={checkout_id}"
+    encoded_checkout_id = urllib.parse.quote(checkout_id, safe="")
+    path = f"/public/meetspot_finder.html?payment=success&checkout_id={encoded_checkout_id}"
+    public_base_url = _get_public_base_url()
+    redirect_url = f"{public_base_url}{path}" if public_base_url else path
     return RedirectResponse(url=redirect_url)
 
 

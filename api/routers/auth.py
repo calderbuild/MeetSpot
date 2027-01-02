@@ -60,7 +60,7 @@ def _serialize_user(user: User) -> dict:
 
 @router.post("/send_code")
 async def send_code(payload: SendCodeRequest):
-    """下发登录验证码（需显式开启 ENABLE_SMS_AUTH=true）。"""
+    """下发登录验证码（需显式开启 ENABLE_SMS_AUTH=true，不在响应体中回传验证码明文）。"""
     _require_sms_auth_enabled()
     await send_login_code(payload.phone)
     return {"success": True, "message": "验证码已发送"}
