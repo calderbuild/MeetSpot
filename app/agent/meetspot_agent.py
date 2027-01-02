@@ -58,6 +58,10 @@ Writing rules:
 """
 
 
+MAX_TOOL_CALLS_PER_STEP = 5
+MAX_TOTAL_TOOL_CALLS = 20
+
+
 class MeetSpotAgent(BaseAgent):
     """MeetSpot 智能会面推荐 Agent
 
@@ -79,6 +83,7 @@ class MeetSpotAgent(BaseAgent):
 
     # 当前工具调用
     tool_calls: List[Any] = Field(default_factory=list)
+    total_tool_calls: int = 0
 
     # 存储中间结果
     geocode_results: List[Dict] = Field(default_factory=list)
@@ -151,10 +156,19 @@ class MeetSpotAgent(BaseAgent):
             return False
 
         # 提取工具调用和内容
-        self.tool_calls = response.tool_calls or []
+        raw_tool_calls = response.tool_calls or []
+        if len(raw_tool_calls) > MAX_TOOL_CALLS_PER_STEP:
+            logger.warning(
+                f"工具调用数超过单步上限，截断: {len(raw_tool_calls)} -> {MAX_TOOL_CALLS_PER_STEP}"
+            )
+            self.tool_calls = raw_tool_calls[:MAX_TOOL_CALLS_PER_STEP]
+        else:
+            self.tool_calls = raw_tool_calls
         content = response.content or ""
 
-        logger.info(f"Agent 思考: {content[:200]}..." if len(content) > 200 else f"Agent 思考: {content}")
+        logger.info(
+            f"Agent 思考完成 (content_len={len(content)}, tool_calls={len(self.tool_calls)})"
+        )
 
         if self.tool_calls:
             tool_names = [tc.function.name for tc in self.tool_calls]
@@ -202,16 +216,36 @@ class MeetSpotAgent(BaseAgent):
             return self.memory.messages[-1].content or "无操作"
 
         results = []
-        for call in self.tool_calls:
+        calls = self.tool_calls[:MAX_TOOL_CALLS_PER_STEP]
+        budget_msg = (
+            "Tool call budget exceeded"
+            if self.language == "en"
+            else "工具调用次数已达上限"
+        )
+        for call in calls:
             tool_name = call.function.name
             tool_args = call.function.arguments
 
+            if self.total_tool_calls >= MAX_TOTAL_TOOL_CALLS:
+                logger.warning(f"工具调用达到总预算上限 ({MAX_TOTAL_TOOL_CALLS})")
+                self.memory.add_message(Message.tool_message(
+                    content=budget_msg,
+                    tool_call_id=call.id,
+                    name=tool_name
+                ))
+                self.tool_trace.append({"tool": tool_name, "ok": False})
+                results.append(f"{tool_name}: 已达上限")
+                self.state = AgentState.FINISHED
+                continue
+
+            self.total_tool_calls += 1
             try:
                 # 解析参数
                 args = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
 
                 # 执行工具
-                logger.info(f"执行工具: {tool_name}, 参数: {args}")
+                arg_count = len(args) if isinstance(args, dict) else 0
+                logger.info(f"执行工具: {tool_name}, arg_keys={arg_count}")
                 result = await self.available_tools.execute(name=tool_name, tool_input=args)
 
                 # 保存中间结果
@@ -230,7 +264,7 @@ class MeetSpotAgent(BaseAgent):
                 results.append(f"{tool_name}: 成功")
 
             except Exception as e:
-                error_msg = f"工具执行失败: {str(e)}"
+                error_msg = f"工具执行失败: {type(e).__name__}"
                 logger.error(f"{tool_name} {error_msg}")
 
                 # 添加错误消息到记忆
@@ -239,7 +273,7 @@ class MeetSpotAgent(BaseAgent):
                     tool_call_id=call.id,
                     name=tool_name
                 ))
-                results.append(f"{tool_name}: 失败 - {str(e)}")
+                results.append(f"{tool_name}: 失败 - {type(e).__name__}")
                 self.tool_trace.append({"tool": tool_name, "ok": False})
 
         return " | ".join(results)
@@ -278,7 +312,7 @@ class MeetSpotAgent(BaseAgent):
                 self.taste_ranking = data
 
         except Exception as e:
-            logger.debug(f"保存中间结果时出错: {e}")
+            logger.debug(f"保存中间结果时出错: {type(e).__name__}")
 
     async def recommend(
         self,
@@ -308,6 +342,7 @@ class MeetSpotAgent(BaseAgent):
         self.search_results = []
         self.taste_ranking = None
         self.tool_trace = []
+        self.total_tool_calls = 0
         self.current_step = 0
         self.state = AgentState.IDLE
         self.memory.clear()

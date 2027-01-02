@@ -1,11 +1,13 @@
 import math
+import threading
 from typing import Dict, List, Optional, Union
 
-from openai import (APIError, AsyncAzureOpenAI, AsyncOpenAI,
+from openai import (APIConnectionError, APIError, APIStatusError,
+                    APITimeoutError, AsyncAzureOpenAI, AsyncOpenAI,
                     AuthenticationError, OpenAIError, RateLimitError)
 from openai.types.chat import ChatCompletion
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
-from tenacity import (retry, retry_if_exception_type, retry_if_not_exception_type, stop_after_attempt,
+from tenacity import (retry, retry_if_exception, stop_after_attempt,
                       wait_random_exponential)
 
 from app.config import LLMSettings, config
@@ -50,11 +52,27 @@ def apply_gemini_compat_params(
     return out
 
 
-# Local budget rejections cannot succeed on retry. Cancellation must propagate.
+def _is_transient_llm_error(exc: BaseException) -> bool:
+    """Retry only transient rate-limit, connection, timeout, or 5xx errors."""
+    if isinstance(exc, TokenLimitExceeded):
+        return False
+    if isinstance(
+        exc,
+        (RateLimitError, APIConnectionError, APITimeoutError, TimeoutError, ConnectionError),
+    ):
+        return True
+    if isinstance(exc, APIStatusError):
+        status = getattr(exc, "status_code", None)
+        return isinstance(status, int) and (status == 429 or 500 <= status < 600)
+    return False
+
+
+# Only retry transient transport/rate-limit/5xx errors with capped backoff.
 _retry_model_request = retry(
-    wait=wait_random_exponential(min=1, max=60),
-    stop=stop_after_attempt(6),
-    retry=retry_if_exception_type(Exception) & retry_if_not_exception_type(TokenLimitExceeded),
+    wait=wait_random_exponential(min=1, max=10),
+    stop=stop_after_attempt(3),
+    retry=retry_if_exception(_is_transient_llm_error),
+    reraise=True,
 )
 
 
@@ -193,14 +211,17 @@ class TokenCounter:
 
 class LLM:
     _instances: Dict[str, "LLM"] = {}
+    _instances_lock = threading.Lock()
 
     def __new__(
         cls, config_name: str = "default", llm_config: Optional[LLMSettings] = None
     ):
         if config_name not in cls._instances:
-            instance = super().__new__(cls)
-            instance.__init__(config_name, llm_config)
-            cls._instances[config_name] = instance
+            with cls._instances_lock:
+                if config_name not in cls._instances:
+                    instance = super().__new__(cls)
+                    instance.__init__(config_name, llm_config)
+                    cls._instances[config_name] = instance
         return cls._instances[config_name]
 
     def __init__(
@@ -231,16 +252,21 @@ class LLM:
                     base_url=self.base_url,
                     api_key=self.api_key,
                     api_version=self.api_version,
+                    timeout=30.0,
                 )
             else:
-                self.client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
+                self.client = AsyncOpenAI(
+                    api_key=self.api_key, base_url=self.base_url, timeout=30.0
+                )
 
             self.fallback_model = getattr(llm_config, "fallback_model", None)
             self.fallback_base_url = getattr(llm_config, "fallback_base_url", None)
             self.fallback_api_key = getattr(llm_config, "fallback_api_key", None)
             self.fallback_client = (
                 AsyncOpenAI(
-                    api_key=self.fallback_api_key, base_url=self.fallback_base_url
+                    api_key=self.fallback_api_key,
+                    base_url=self.fallback_base_url,
+                    timeout=30.0,
                 )
                 if self.fallback_api_key and self.fallback_base_url and self.fallback_model
                 else None
@@ -691,7 +717,7 @@ class LLM:
         self,
         messages: List[Union[dict, Message]],
         system_msgs: Optional[List[Union[dict, Message]]] = None,
-        timeout: int = 300,
+        timeout: float = 30.0,
         tools: Optional[List[dict]] = None,
         tool_choice: TOOL_CHOICE_TYPE = ToolChoice.AUTO,  # type: ignore
         temperature: Optional[float] = None,
