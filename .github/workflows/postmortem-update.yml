@@ -14,11 +14,13 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   update-postmortems:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     # Only run for fix commits or manual trigger
     if: |
       github.event_name == 'workflow_dispatch' ||
@@ -38,64 +40,77 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install pyyaml
+          pip install pyyaml==6.0.3
           # Install project dependencies for LLM (optional)
           if [ -f requirements.txt ]; then
-            pip install openai tenacity || true
+            pip install openai==2.24.0 tenacity==9.1.4 || true
           fi
 
       - name: Determine commit to process
         id: commit
+        env:
+          INPUT_COMMIT: ${{ github.event.inputs.commit }}
+          DEFAULT_SHA: ${{ github.sha }}
         run: |
-          if [ -n "${{ github.event.inputs.commit }}" ]; then
-            echo "sha=${{ github.event.inputs.commit }}" >> $GITHUB_OUTPUT
+          if [ -n "$INPUT_COMMIT" ]; then
+            TARGET_SHA="$INPUT_COMMIT"
           else
-            echo "sha=${{ github.sha }}" >> $GITHUB_OUTPUT
+            TARGET_SHA="$DEFAULT_SHA"
           fi
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "Invalid commit SHA format" >&2
+            exit 1
+          fi
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Generate postmortem
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_BASE: ${{ secrets.LLM_API_BASE }}
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha }}
+          FORCE_INPUT: ${{ github.event.inputs.force }}
         run: |
-          COMMIT="${{ steps.commit.outputs.sha }}"
-          FORCE_FLAG=""
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "Invalid commit SHA format" >&2
+            exit 1
+          fi
 
-          if [ "${{ github.event.inputs.force }}" = "true" ]; then
-            FORCE_FLAG="--force"
+          args=(--commit "$COMMIT_SHA" --output postmortem/)
+          if [ "$FORCE_INPUT" = "true" ]; then
+            args+=(--force)
           fi
 
           # Check if LLM is configured
           if [ -z "$LLM_API_KEY" ]; then
             echo "LLM_API_KEY not configured, using rule-based extraction"
-            NO_LLM="--no-llm"
-          else
-            NO_LLM=""
+            args+=(--no-llm)
           fi
 
           # Run generation
-          python tools/postmortem_generate.py \
-            --commit "$COMMIT" \
-            --output postmortem/ \
-            $FORCE_FLAG \
-            $NO_LLM || echo "Generation skipped or failed"
+          python tools/postmortem_generate.py "${args[@]}" || echo "Generation skipped or failed"
 
       - name: Check for changes
         id: changes
         run: |
           if [ -n "$(git status --porcelain postmortem/)" ]; then
-            echo "has_changes=true" >> $GITHUB_OUTPUT
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
           else
-            echo "has_changes=false" >> $GITHUB_OUTPUT
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Commit postmortem updates
         if: steps.changes.outputs.has_changes == 'true'
+        env:
+          COMMIT_SHA: ${{ steps.commit.outputs.sha }}
         run: |
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "Invalid commit SHA format" >&2
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git add postmortem/
-          git commit -m "docs(postmortem): auto-generated from ${{ steps.commit.outputs.sha }}"
+          git commit -m "docs(postmortem): auto-generated from $COMMIT_SHA"
           git push

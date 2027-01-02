@@ -1,5 +1,8 @@
 .git
 .env
+.env.*
+config/config.toml
+data/*.db
 venv
 node_modules
 __pycache__
@@ -7,8 +10,11 @@ __pycache__
 .pytest_cache
 .ruff_cache
 .mypy_cache
-workspace
-logs
+workspace/
+logs/
+tests/
+docs/
+入驻/
 postmortem
 hackathon
 *.pptx

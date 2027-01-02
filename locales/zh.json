@@ -352,7 +352,7 @@
   "api.error.quota_exceeded": "今日免费次数已用完，请购买 credits 继续使用",
   "api.error.rate_limit": "请求过于频繁, 请稍后再试",
   "api.error.amap_not_configured": "高德地图API密钥未配置，请设置AMAP_API_KEY环境变量或配置config.toml文件",
-  "api.error.config_error": "服务配置错误：无法加载推荐模块，请确保在本地环境运行或正确配置Vercel环境变量",
+  "api.error.config_error": "服务配置错误：无法加载推荐模块，请检查本地运行环境或部署环境变量配置",
   "api.chat.fallback": "抱歉，AI客服暂时不可用。您可以直接使用我们的会面点推荐功能，或查看页面上的使用说明。如有问题请稍后再试。",
   "api.chat.configuring": "AI客服配置中，请稍后再试。您也可以直接体验我们的会面点推荐功能！",
   "api.chat.error": "抱歉，AI客服遇到了问题。您可以直接使用会面点推荐功能，或稍后再试。",

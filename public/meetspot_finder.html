@@ -2852,7 +2852,7 @@
             data-i18n="finder.submit_hint"
             style="
               text-align: center;
-              color: #94a3b8;
+              color: #64748b;
               font-size: 0.85rem;
               margin-top: 10px;
             "
@@ -3826,7 +3826,18 @@
                 }
               });
               setTimeout(() => {
-                window.location.href = result.html_url;
+                if (
+                  typeof result.html_url === "string" &&
+                  result.html_url.startsWith("/") &&
+                  !result.html_url.startsWith("//")
+                ) {
+                  window.location.href = result.html_url;
+                } else {
+                  showError(
+                    _t("finder.error_request"),
+                    _currentLang === "en" ? "Invalid result URL" : "结果链接无效",
+                  );
+                }
               }, 800);
             } else if (result.success && !result.html_url) {
               showWarning(
@@ -4080,12 +4091,28 @@
 
           const data = await resp.json();
           if (data.checkout_url) {
+            let parsedCheckoutUrl;
+            try {
+              parsedCheckoutUrl = new URL(data.checkout_url);
+            } catch {
+              parsedCheckoutUrl = null;
+            }
+            if (
+              !parsedCheckoutUrl ||
+              parsedCheckoutUrl.protocol !== "https:"
+            ) {
+              throw new Error(
+                _currentLang === "en"
+                  ? "Invalid checkout URL"
+                  : "支付链接无效",
+              );
+            }
             // Save checkout_id for callback verification
             localStorage.setItem(
               "meetspot_checkout_id",
               data.checkout_id || "",
             );
-            window.location.href = data.checkout_url;
+            window.location.href = parsedCheckoutUrl.href;
           } else {
             throw new Error(
               _currentLang === "en"
@@ -4107,8 +4134,15 @@
 
         if (paymentResult !== "success" || !checkoutId) return;
 
-        // Clean URL immediately
-        history.replaceState(null, "", window.location.pathname);
+        // Clean payment query params immediately after capturing them
+        params.delete("payment");
+        params.delete("checkout_id");
+        const cleanQuery = params.toString();
+        history.replaceState(
+          null,
+          "",
+          window.location.pathname + (cleanQuery ? `?${cleanQuery}` : ""),
+        );
 
         showInfo(
           _currentLang === "en" ? "Confirming payment..." : "支付确认中...",
@@ -4124,7 +4158,9 @@
         const poll = async () => {
           attempts++;
           try {
-            const resp = await fetch(`/api/payment/status/${checkoutId}`);
+            const resp = await fetch(
+              `/api/payment/status/${encodeURIComponent(checkoutId)}`,
+            );
             if (!resp.ok)
               throw new Error(
                 _currentLang === "en" ? "Query failed" : "查询失败",
@@ -4147,6 +4183,17 @@
                 _currentLang === "en"
                   ? "If charged, please refresh later"
                   : "如已扣款请稍后刷新页面",
+              );
+              localStorage.removeItem("meetspot_checkout_id");
+              return;
+            }
+
+            if (data.status === "timeout") {
+              showWarning(
+                _currentLang === "en" ? "Confirmation Timeout" : "支付确认超时",
+                _currentLang === "en"
+                  ? "If charged, please refresh later to check balance"
+                  : "如已扣款请稍后刷新页面查看余额",
               );
               localStorage.removeItem("meetspot_checkout_id");
               return;
