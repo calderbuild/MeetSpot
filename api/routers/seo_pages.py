@@ -8,16 +8,14 @@ from typing import Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 
+from api.limiter import limiter
 from app.seo_content import BASE_URL, SOCIAL_IMAGE_URL, seo_content_generator as seo_generator
 from app.cities import load_cities
 from app.i18n import get_translations
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
-limiter = Limiter(key_func=get_remote_address)
 
 
 def _common_context(request: Request, lang: str = "zh") -> dict:

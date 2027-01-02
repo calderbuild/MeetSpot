@@ -169,7 +169,7 @@ def _setup_quota_exhausted(monkeypatch, pro):
 
 def _search(headers):
     return asyncio.run(
-        api.index.find_meetspot(
+        api.index._find_meetspot_core(
             MeetSpotRequest(locations=["地点甲", "地点乙"]),
             raw_request=_raw_request(headers),
         )

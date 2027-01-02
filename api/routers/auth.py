@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.jwt import create_access_token, get_current_user
-from app.auth.sms import send_login_code, validate_code
+from app.auth.sms import is_sms_auth_enabled, send_login_code, validate_code
 from app.db import crud
 from app.db.database import get_db
 from app.models.user import User
@@ -31,6 +31,14 @@ class AuthResponse(BaseModel):
     user: dict
 
 
+def _require_sms_auth_enabled() -> None:
+    if not is_sms_auth_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication temporarily disabled",
+        )
+
+
 def _mask_phone(phone: str) -> str:
     """简单脱敏手机号。"""
     if len(phone) < 7:
@@ -52,7 +60,8 @@ def _serialize_user(user: User) -> dict:
 
 @router.post("/send_code")
 async def send_code(payload: SendCodeRequest):
-    """下发登录验证码，不在响应体中回传验证码明文。"""
+    """下发登录验证码（需显式开启 ENABLE_SMS_AUTH=true，不在响应体中回传验证码明文）。"""
+    _require_sms_auth_enabled()
     await send_login_code(payload.phone)
     return {"success": True, "message": "验证码已发送"}
 
@@ -62,6 +71,7 @@ async def verify_code(
     payload: VerifyCodeRequest, db: AsyncSession = Depends(get_db)
 ):
     """验证验证码并返回JWT。"""
+    _require_sms_auth_enabled()
     if not validate_code(payload.phone, payload.code):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="验证码错误")
 
@@ -89,4 +99,3 @@ async def verify_code(
 async def get_me(current_user: User = Depends(get_current_user)):
     """获取当前登录用户信息。"""
     return {"user": _serialize_user(current_user)}
-

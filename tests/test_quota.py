@@ -14,7 +14,7 @@ def test_quota_disabled_when_limit_zero(monkeypatch):
     monkeypatch.setattr(api.index, "_process_meetspot_request", fake_process)
 
     result = asyncio.run(
-        api.index.find_meetspot(
+        api.index._find_meetspot_core(
             MeetSpotRequest(locations=["地点甲", "地点乙"]),
             raw_request=None,
         )
@@ -61,7 +61,7 @@ def test_quota_exceeded_blocks_request(monkeypatch):
     monkeypatch.setattr(api.index, "_process_meetspot_request", fake_process)
 
     result = asyncio.run(
-        api.index.find_meetspot(
+        api.index._find_meetspot_core(
             MeetSpotRequest(locations=["地点甲", "地点乙"]),
             raw_request=FakeRawRequest(),
         )
