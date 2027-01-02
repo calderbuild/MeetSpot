@@ -13,8 +13,6 @@ jobs:
     if: github.actor == 'dependabot[bot]'
     permissions:
       contents: read
-    outputs:
-      safe-update: ${{ steps.pr-type.outputs.safe-update }}
 
     steps:
       - name: Checkout code
@@ -35,6 +33,16 @@ jobs:
       - name: Run tests
         run: pytest tests/ -q
 
+  merge:
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.actor == 'dependabot[bot]'
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+
+    steps:
       - name: Check PR type
         id: pr-type
         env:
@@ -64,18 +72,8 @@ jobs:
             echo "safe-update=false" >> "$GITHUB_OUTPUT"
           fi
 
-  merge:
-    runs-on: ubuntu-latest
-    needs: test
-    if: github.actor == 'dependabot[bot]'
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-
-    steps:
       - name: Auto-merge safe updates
-        if: needs.test.outputs.safe-update == 'true'
+        if: steps.pr-type.outputs.safe-update == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -86,7 +84,7 @@ jobs:
             --body "Automatically merged Dependabot dependency update"
 
       - name: Add review label
-        if: needs.test.outputs.safe-update == 'false'
+        if: steps.pr-type.outputs.safe-update == 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -98,7 +96,7 @@ jobs:
       - name: Notify PR status
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          SAFE_UPDATE: ${{ needs.test.outputs.safe-update }}
+          SAFE_UPDATE: ${{ steps.pr-type.outputs.safe-update }}
         run: |
           echo "Dependabot PR processing completed"
           printf 'PR Number: %s\n' "$PR_NUMBER"

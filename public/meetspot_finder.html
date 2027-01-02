@@ -3829,7 +3829,8 @@
                 if (
                   typeof result.html_url === "string" &&
                   result.html_url.startsWith("/") &&
-                  !result.html_url.startsWith("//")
+                  !result.html_url.startsWith("//") &&
+                  !result.html_url.startsWith("/\\")
                 ) {
                   window.location.href = result.html_url;
                 } else {

@@ -58,10 +58,11 @@ def test_place_card_target_blank_has_noopener_noreferrer():
 def test_finder_validates_redirects_and_payment_callback():
     html = _read("public/meetspot_finder.html")
 
-    # S-26: validate result.html_url is root-relative (not protocol-relative)
+    # S-26: validate result.html_url is root-relative (not protocol-relative or backslash quirk)
     assert 'typeof result.html_url === "string"' in html
     assert 'result.html_url.startsWith("/")' in html
     assert '!result.html_url.startsWith("//")' in html
+    assert '!result.html_url.startsWith("/\\\\")' in html
 
     # S-26: validate checkout_url uses https: inside try/catch
     assert "parsedCheckoutUrl = new URL(data.checkout_url)" in html
@@ -205,6 +206,8 @@ def test_auto_merge_workflow_splits_test_and_privileged_merge():
     test_job = wf["jobs"]["test"]
     merge_job = wf["jobs"]["merge"]
     assert test_job["permissions"] == {"contents": "read"}
+    assert "outputs" not in test_job
+    assert all(s.get("id") != "pr-type" for s in test_job["steps"])
     test_checkouts = [s for s in test_job["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
     assert len(test_checkouts) == 1
     assert test_checkouts[0]["with"]["persist-credentials"] is False
@@ -212,6 +215,10 @@ def test_auto_merge_workflow_splits_test_and_privileged_merge():
     assert merge_job["needs"] == "test"
     merge_checkouts = [s for s in merge_job["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
     assert merge_checkouts == []
+    assert any(s.get("id") == "pr-type" for s in merge_job["steps"])
+    merge_raw = json.dumps(merge_job)
+    assert "steps.pr-type.outputs.safe-update" in merge_raw
+    assert "needs.test.outputs.safe-update" not in merge_raw
     assert merge_job["permissions"] == {
         "contents": "write",
         "pull-requests": "write",
